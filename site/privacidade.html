@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Política de privacidade · e-Fatura Rescue</title>
+<meta name="description" content="Que dados a extensão e-Fatura Rescue envia, para onde, durante quanto tempo ficam guardados e como exercer os seus direitos.">
+<link rel="alternate" hreflang="en" href="en/privacy.html">
+<style>
+:root{--bg:#FFFFFF;--ink:#26317A;--muted:#4E5690;--rule:rgba(38,49,122,.22);--soft:#F6ECEE;--todo:#FFF1B8;--todo-ink:#5A4500}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:46rem;margin:0 auto;padding:32px 16px 64px}
+header nav{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;font-size:.95rem;margin-bottom:24px}
+a{color:var(--ink)}
+h1{font-size:2rem;line-height:1.2;margin:0 0 8px}
+h2{font-size:1.25rem;margin:40px 0 8px;padding-top:16px;border-top:1px solid var(--rule)}
+h3{font-size:1.05rem;margin:24px 0 4px}
+.meta{color:var(--muted);margin:0 0 24px}
+.summary{background:var(--soft);padding:16px 20px;border-radius:6px}
+.summary ul{margin:0;padding-left:20px}
+table{width:100%;border-collapse:collapse;font-size:.95rem;margin:12px 0}
+th,td{text-align:left;vertical-align:top;padding:8px;border-bottom:1px solid var(--rule)}
+th{font-weight:600}
+.scroll{overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.9em;background:var(--soft);padding:1px 4px;border-radius:3px}
+mark.todo{display:block;background:var(--todo);color:var(--todo-ink);padding:6px 10px;margin:8px 0;border-left:4px solid var(--todo-ink);font-size:.9rem}
+ol.chain li{margin-bottom:8px}
+footer{margin-top:48px;padding-top:16px;border-top:1px solid var(--rule);color:var(--muted);font-size:.9rem}
+</style>
+</head>
+<body>
+<main>
+<header>
+<nav><a href="./">← e-Fatura Rescue</a><a href="en/privacy.html" hreflang="en" lang="en">English</a></nav>
+<h1>Política de privacidade</h1>
+<p class="meta">e-Fatura Rescue (extensão para o Chrome e servidor de apoio) · Última atualização: 27 de outubro de 2026</p>
+</header>
+
+<section class="summary" aria-label="Em resumo">
+<ul>
+<li>As suas faturas ficam no seu navegador. Não enviamos valores, datas, números de fatura, o seu nome nem o seu NIF.</li>
+<li>Por cada fatura, enviamos só o NIF do comerciante, as proporções de cada taxa de IVA, uma indicação de isenção e contagens de categorias já escolhidas.</li>
+<li>Não há contas. Não guardamos nada que nos permita saber quem é.</li>
+<li>Não vendemos dados. Não fazemos publicidade.</li>
+<li>Não somos afiliados com a Autoridade Tributária.</li>
+</ul>
+</section>
+
+<h2 id="responsavel">1. Quem é responsável</h2>
+<p>O responsável pelo tratamento dos dados é <strong>{{RESPONSIBLE_NAME}}</strong>.</p>
+<p>Contacto para questões de privacidade: <a href="mailto:{{CONTACT_EMAIL}}">{{CONTACT_EMAIL}}</a>.</p>
+
+<h2 id="o-que-faz">2. O que a extensão faz</h2>
+<p>A extensão funciona na página "resolver pendências" do Portal das Finanças (e-Fatura). Lê cada fatura pendente. Escolhe uma das 16 categorias de dedução do IRS. Quando tem confiança suficiente, carrega no botão da categoria. Quando não tem, marca a linha a amarelo e deixa a escolha para si. A extensão nunca carrega em "Submeter". Quem submete é sempre o utilizador.</p>
+
+<h2 id="no-navegador">3. O que fica no seu navegador</h2>
+<p>Para fazer o seu trabalho, a extensão lê, no seu computador, os dados das faturas que o portal lhe mostra: comerciante, data, valores e linhas de IVA. Usa a sessão que já abriu no portal. Não lê nem guarda a sua palavra-passe.</p>
+<p>Estes dados não saem do seu navegador. Os valores servem só para mostrar, no seu ecrã, uma estimativa da dedução.</p>
+<p>A extensão guarda no armazenamento local do Chrome (<code>chrome.storage</code>): as suas definições, o ID de instalação, as contagens do dia antes de as enviar e, se usar o modo avançado, as suas chaves. Ao desinstalar a extensão, o Chrome apaga estes dados.</p>
+<mark class="todo">TODO-VERIFY: confirmar com a versão final da extensão a lista exata do que fica em <code>chrome.storage</code> (por exemplo, se ainda há cache local de respostas e de comerciantes).</mark>
+
+<h2 id="o-que-sai">4. O que sai do seu navegador</h2>
+<p>Por cada fatura pendente, a extensão envia ao nosso servidor (o "proxy") apenas estes campos:</p>
+<div class="scroll">
+<table>
+<thead><tr><th>Campo</th><th>O que é</th></tr></thead>
+<tbody>
+<tr><td>NIF do comerciante</td><td>O número fiscal de quem emitiu a fatura (loja, restaurante, clínica). Nunca o seu NIF.</td></tr>
+<tr><td>Proporções por taxa de IVA</td><td>A parte da base tributável em cada taxa de IVA, arredondada a duas casas decimais. Exemplo: 70% a 23% e 30% a 13%. Sem valores em euros.</td></tr>
+<tr><td>Indicação de isenção</td><td>Sim ou não: alguma linha da fatura está isenta de IVA.</td></tr>
+<tr><td>Contagem de categorias já escolhidas</td><td>Quantas faturas do mesmo comerciante já ficaram em cada categoria nesta execução. Exemplo: "2 em Restauração". Máximo de 50 por categoria.</td></tr>
+<tr><td>ID de instalação</td><td>Um número aleatório criado quando instala a extensão. Não está ligado ao seu nome nem ao seu NIF. Serve só para o limite diário (ver secção 8).</td></tr>
+</tbody>
+</table>
+</div>
+<p>O pedido inclui também o número de versão do formato. O servidor recusa qualquer outro campo.</p>
+<p><strong>Não enviamos:</strong> valores, datas, números de fatura, descrições de artigos, o nome do comerciante tal como aparece na fatura, o seu nome, o seu NIF, os seus cookies ou a sua sessão do portal.</p>
+<p>Como em qualquer ligação à Internet, o servidor vê o endereço IP do seu computador durante o pedido. O nosso código não guarda o endereço IP.</p>
+
+<h2 id="eni">5. NIF de empresários em nome individual</h2>
+<p>Alguns comerciantes são pessoas singulares: por exemplo, um médico, um explicador ou um cabeleireiro em nome individual. O NIF destas pessoas é um dado pessoal. O nome e a atividade registados também são. Tratamos estes dados como dados pessoais.</p>
+<p>Usamos estes dados só para classificar faturas. Obtemo-los a partir do NIF da fatura e do serviço público de consulta nif.pt. Se é empresário em nome individual e quer que apaguemos o seu registo da nossa cache, escreva para <a href="mailto:{{CONTACT_EMAIL}}">{{CONTACT_EMAIL}}</a> com o seu NIF.</p>
+<p>Uma fatura de um profissional de saúde pode revelar que foi a uma consulta. Por isso, não guardamos nenhum pedido ligado a si ou ao seu ID de instalação.</p>
+
+<h2 id="para-onde">6. Para onde vão os dados</h2>
+<ol class="chain">
+<li><strong>A extensão, no seu Chrome.</strong> Envia os campos da secção 4.</li>
+<li><strong>O nosso servidor (proxy)</strong>, alojado na Fly.io, Inc. (empresa dos EUA), num centro de dados em Paris, França (UE). Recebe os campos da secção 4. Junta a informação pública do comerciante: nome registado, códigos de atividade (CAE) e descrição da atividade.</li>
+<li><strong>A base de dados do proxy</strong>, na Supabase, Inc. (empresa dos EUA), em Postgres numa região da UE. Guarda só o que está na secção 7.
+<mark class="todo">TODO-VERIFY: região exata do projeto Supabase (por exemplo, Frankfurt ou Irlanda).</mark></li>
+<li><strong>OpenRouter, Inc. (EUA).</strong> O proxy envia-lhe o pedido de classificação: a informação do comerciante, as proporções de IVA, a indicação de isenção e as contagens de categorias. Não recebe o ID de instalação nem o seu endereço IP.</li>
+<li><strong>TypeSafe AI, o fornecedor do modelo Jev</strong>, através da OpenRouter. Recebe o mesmo pedido e responde com a categoria e a confiança.
+<mark class="todo">TODO-VERIFY: país onde a TypeSafe AI processa os pedidos e a sua política de retenção.</mark></li>
+<li><strong>nif.pt</strong> (serviço português de consulta de NIF). O proxy envia só o NIF do comerciante, uma vez por comerciante. A nif.pt não recebe nada sobre si.</li>
+</ol>
+<p>Na OpenRouter, desligámos a opção que permite aos fornecedores usar os pedidos para treinar modelos. Também não ativámos o registo do conteúdo dos pedidos.</p>
+<mark class="todo">TODO-VERIFY: o responsável deve confirmar no painel da OpenRouter que (1) o treino com os pedidos está desligado e (2) o registo de entradas/saídas está desligado, antes de publicar.</mark>
+
+<h2 id="retencao">7. O que guardamos e durante quanto tempo</h2>
+<div class="scroll">
+<table>
+<thead><tr><th>O quê</th><th>Conteúdo</th><th>Durante quanto tempo</th></tr></thead>
+<tbody>
+<tr><td>Cache de comerciantes</td><td>Por NIF de comerciante: nome registado, CAE e descrição da atividade, da nif.pt. Partilhada por todos os utilizadores.</td><td>12 meses após a última utilização, depois apagada. <mark class="todo">TODO-VERIFY: prazo recomendado de 12 meses; confirmar com o proxy final.</mark></td></tr>
+<tr><td>Fila de consultas à nif.pt</td><td>NIF de comerciantes ainda por consultar.</td><td>Até a consulta terminar.</td></tr>
+<tr><td>Cache de respostas do Jev</td><td>Uma impressão digital (hash SHA-256) do pedido e a resposta: categoria e probabilidades. Não guarda o pedido nem o ID de instalação. Todos os utilizadores com o mesmo comerciante e a mesma mistura de IVA partilham a mesma entrada.</td><td>12 meses após a criação, depois apagada. <mark class="todo">TODO-VERIFY: prazo recomendado de 12 meses (uma época de IRS); confirmar com o proxy final.</mark></td></tr>
+<tr><td>Contadores do limite diário</td><td>Um código derivado do ID de instalação (ver secção 8) e o número de pedidos do dia.</td><td>Apagados no fim de cada dia (00:00 UTC).</td></tr>
+<tr><td>Totais diários anónimos</td><td>Somas do dia de todos os utilizadores (ver secção 9).</td><td>Enquanto o projeto existir. Não contêm dados pessoais.</td></tr>
+<tr><td>Custos do dia e interruptores</td><td>Número de chamadas e custo total do dia; interruptores para desligar o serviço.</td><td>Enquanto o projeto existir. Não contêm dados pessoais.</td></tr>
+</tbody>
+</table>
+</div>
+<p>Não guardamos o ID de instalação, o conteúdo dos pedidos nem endereços IP em nenhuma tabela. O nosso código não escreve registos (logs) de pedidos.</p>
+
+<h2 id="id-instalacao">8. O ID de instalação</h2>
+<p>Cada instalação tem um número aleatório. Serve para limitar cada instalação a cerca de 300 faturas por dia. Assim, protegemos o serviço contra abuso e custos sem limite.</p>
+<p>O proxy nunca guarda este número na forma original. Calcula um código com HMAC-SHA256 e um segredo aleatório que muda todos os dias às 00:00 UTC. No fim do dia, apagamos o segredo e os contadores. Assim, não é possível ligar os contadores de dias diferentes entre si, nem a si.</p>
+<p>Se desinstalar a extensão, o número desaparece do seu computador.</p>
+
+<h2 id="totais">9. Totais diários anónimos</h2>
+<p>Uma vez por dia, a extensão envia contagens do dia: execuções iniciadas, linhas mostradas, preenchidas, respondidas por si e corrigidas por si, segundas passagens e cliques em "Submeter". Este envio não inclui o ID de instalação nem outro identificador. O servidor só soma estes números aos totais do dia.</p>
+<p>Usamos estes totais para saber se a extensão funciona e se acerta. Pode desligar este envio nas definições da extensão.</p>
+<mark class="todo">TODO-VERIFY: nome exato da opção nas definições da extensão e se está ligada ou desligada por omissão.</mark>
+<p>Os números de instalações e desinstalações vêm do painel da Chrome Web Store, não da extensão.</p>
+
+<h2 id="registos">10. Registos dos fornecedores</h2>
+<p>O nosso código não guarda registos de pedidos. Mas os fornecedores de alojamento podem guardar registos técnicos próprios. Por exemplo, a Fly.io pode registar endereços IP e horas dos pedidos na sua rede, e a OpenRouter regista dados de faturação dos pedidos (por exemplo, hora e número de tokens). Estes registos seguem as políticas destes fornecedores.</p>
+<mark class="todo">TODO-VERIFY: prazos de retenção dos registos da Fly.io, da Supabase e da OpenRouter no plano usado.</mark>
+
+<h2 id="chave-propria">11. Modo avançado: a sua própria chave</h2>
+<p>Nas definições avançadas, pode colocar a sua própria chave da OpenRouter (ou TypeSafe) e da nif.pt. Nesse caso, a extensão fala diretamente com esses serviços, sem passar pelo nosso servidor. Esses serviços veem o seu endereço IP e aplicam os termos da sua conta. O Chrome pede-lhe autorização para esses endereços só quando ativa este modo.</p>
+<mark class="todo">TODO-VERIFY: confirmar que o modo de chave própria envia os mesmos campos reduzidos e que usa permissões opcionais.</mark>
+
+<h2 id="email">12. Lista de email</h2>
+<p>Na página inicial, pode deixar o seu email para saber quando a extensão está pronta para a época. Guardamos só o endereço. Enviamos primeiro um email de confirmação. Só fica na lista se confirmar (dupla confirmação).</p>
+<p>Usamos o endereço só para avisos sobre a e-Fatura Rescue. Cada email tem uma ligação para sair da lista. Também pode pedir a remoção por email. Apagamos o endereço quando sai da lista ou quando o projeto termina.</p>
+<p>O serviço de envio de email é {{EMAIL_PROVIDER}}.</p>
+<mark class="todo">TODO-VERIFY: fornecedor de email, a sua localização e o fluxo de dupla confirmação, de acordo com a página inicial final.</mark>
+
+<h2 id="base-legal">13. Base legal</h2>
+<p><strong>Proxy, cache de comerciantes e limite diário:</strong> interesse legítimo (artigo 6.º, n.º 1, alínea f), do RGPD). O interesse é dar-lhe o serviço que pediu quando carrega no botão de classificar, e proteger o serviço contra abuso. Avaliámos o equilíbrio com os seus direitos: enviamos o mínimo de dados, não criamos contas, não guardamos nada que permita identificá-lo e não usamos os dados para outro fim. Para os empresários em nome individual, os dados vêm de registos públicos e servem só para classificar faturas.</p>
+<p><strong>Totais diários:</strong> interesse legítimo em saber se a extensão funciona. Pode desligá-los a qualquer momento.</p>
+<p><strong>Lista de email:</strong> o seu consentimento (artigo 6.º, n.º 1, alínea a), do RGPD). Pode retirá-lo a qualquer momento.</p>
+<mark class="todo">TODO-VERIFY: base legal para revisão pelo responsável (idealmente com um jurista), incluindo o envio de totais diários e o tratamento de NIF de empresários em nome individual.</mark>
+
+<h2 id="transferencias">14. Transferências para fora da UE</h2>
+<p>A OpenRouter está nos EUA. A Fly.io e a Supabase são empresas dos EUA, mas os nossos dados ficam em centros de dados na UE. Para estas transferências, usamos as garantias previstas no RGPD: a certificação do fornecedor no Quadro de Privacidade de Dados UE-EUA, ou cláusulas contratuais-tipo aprovadas pela Comissão Europeia.</p>
+<mark class="todo">TODO-VERIFY: qual das garantias se aplica a cada fornecedor (OpenRouter, TypeSafe AI, Fly.io, Supabase) e se os acordos de tratamento de dados estão aceites.</mark>
+
+<h2 id="direitos">15. Os seus direitos</h2>
+<p>Tem direito a pedir acesso, retificação, apagamento ou limitação dos seus dados, e a opor-se ao tratamento baseado em interesse legítimo. Também tem direito à portabilidade, quando se aplica.</p>
+<p>Para exercer um direito, escreva para <a href="mailto:{{CONTACT_EMAIL}}">{{CONTACT_EMAIL}}</a>. Respondemos no prazo de um mês.</p>
+<p>Atenção: como não guardamos nada ligado a si, normalmente não conseguimos encontrar dados sobre si no proxy (artigo 11.º do RGPD). Podemos encontrar o seu email na lista de email e o registo de um empresário em nome individual pelo NIF.</p>
+<p>Para parar todo o tratamento, desinstale a extensão. Para parar só os totais diários, desligue-os nas definições.</p>
+<p>Pode apresentar queixa à Comissão Nacional de Proteção de Dados (CNPD), em <a href="https://www.cnpd.pt">www.cnpd.pt</a>.</p>
+
+<h2 id="decisoes">16. Decisões automáticas</h2>
+<p>A extensão escolhe categorias de forma automática e carrega nos botões da página. Mas não submete nada. O utilizador revê as linhas e carrega em "Submeter". Nenhuma decisão com efeito legal sobre si é tomada sem si.</p>
+
+<h2 id="nao-fazemos">17. O que não fazemos</h2>
+<ul>
+<li>Não vendemos nem alugamos dados.</li>
+<li>Não usamos os dados para publicidade nem para avaliar crédito.</li>
+<li>Não usamos os dados para treinar modelos.</li>
+<li>Não criamos contas nem perfis.</li>
+<li>Não carregamos código remoto. O servidor só envia respostas e interruptores (sim/não e uma mensagem).</li>
+</ul>
+
+<h2 id="at">18. Não afiliado com a Autoridade Tributária</h2>
+<p>A e-Fatura Rescue é um projeto independente. Não é afiliado com a Autoridade Tributária e Aduaneira (AT) nem com o Portal das Finanças, nem é aprovado por estas entidades.</p>
+
+<h2 id="alteracoes">19. Alterações a esta política</h2>
+<p>Se mudarmos o que enviamos ou guardamos, atualizamos esta página e a data no topo. Se a mudança for importante, avisamos na extensão antes de ela ter efeito.</p>
+
+<footer>
+<p>Última atualização: 27 de outubro de 2026. <a href="en/privacy.html" hreflang="en" lang="en">Read in English</a>.</p>
+</footer>
+</main>
+</body>
+</html>

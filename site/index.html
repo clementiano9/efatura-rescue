@@ -1,21 +1,27 @@
 <!doctype html>
-<html lang="en">
+<html lang="pt-PT">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>e-Fatura Rescue</title>
-<meta name="description" content="A Chrome extension that sorts your pending e-Fatura invoices into IRS categories and leaves Submeter to you.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Atkinson+Hyperlegible:wght@400;700&family=Anybody:wdth,wght@50..150,400..900&display=swap">
+<title>e-Fatura Rescue: classifica as faturas pendentes do e-Fatura</title>
+<meta name="description" content="Extensão do Chrome que classifica as suas faturas pendentes do e-Fatura por categoria de despesa do IRS. O Submeter fica consigo.">
+<meta name="theme-color" content="#F6ECEE">
+<link rel="icon" href="/favicon.png" type="image/png">
+<link rel="preload" href="/fonts/gloock.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/atkinson-400.woff2" as="font" type="font/woff2" crossorigin>
 <style>
+@font-face{font-family:"Gloock";font-style:normal;font-weight:400;font-display:swap;src:url(/fonts/gloock.woff2) format("woff2")}
+@font-face{font-family:"Atkinson Hyperlegible";font-style:normal;font-weight:400;font-display:swap;src:url(/fonts/atkinson-400.woff2) format("woff2")}
+@font-face{font-family:"Atkinson Hyperlegible";font-style:normal;font-weight:700;font-display:swap;src:url(/fonts/atkinson-700.woff2) format("woff2")}
+@font-face{font-family:"Anybody";font-style:normal;font-weight:400 900;font-stretch:50% 150%;font-display:swap;src:url(/fonts/anybody.woff2) format("woff2")}
 *{box-sizing:border-box}
-html{scroll-behavior:smooth;scrollbar-color:#26317A #F6ECEE}
-body{margin:0;background:#F6ECEE;-webkit-font-smoothing:antialiased}
+html{scroll-behavior:smooth;scrollbar-color:#26317A #F6ECEE;-webkit-text-size-adjust:100%}
+body{margin:0;background:#F6ECEE;-webkit-font-smoothing:antialiased;overflow-x:hidden}
 img,video{max-width:100%}
 [hidden]{display:none !important}
 section{scroll-margin-top:16px}
-.icon{width:1em;height:1em;stroke-width:1.75;flex:none}
+.icon{width:1em;height:1em;flex:none;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 @media (prefers-reduced-motion: reduce){html{scroll-behavior:auto}}
 
 .dB{
@@ -33,44 +39,45 @@ section{scroll-margin-top:16px}
 .dB a:hover{text-decoration-color:var(--stamp)}
 .dB :focus-visible{outline:2.5px solid var(--stamp);outline-offset:3px}
 .dB h1,.dB h2,.dB h3{font-family:var(--serif);font-weight:400;letter-spacing:-.01em;font-variation-settings:normal;color:var(--blue);text-wrap:balance;margin:0}
-.dB h1{font-size:clamp(2.6rem,4.3vw,4rem);line-height:1.04}
-.dB h2{font-size:clamp(2.1rem,4vw,3.4rem);line-height:1.05}
+.dB h1{font-size:clamp(2.3rem,4.3vw,4rem);line-height:1.04}
+.dB h2{font-size:clamp(1.9rem,4vw,3.4rem);line-height:1.05}
 .dB h3{font-family:var(--text);font-weight:700;font-size:1.1rem;letter-spacing:0;line-height:1.3}
 .dB p{margin:0;max-width:62ch}
 .dB .num{font-variant-numeric:tabular-nums lining-nums}
 .dB-wrap{max-width:1240px;margin-inline:auto;padding-inline:clamp(16px,4vw,48px)}
-.dB-perf{height:0;border-top:2px dashed var(--rule)}
 
-/* nav */
 .dB-nav{border-bottom:1px solid var(--rule);background:var(--pink)}
-.dB-nav .dB-wrap{display:flex;align-items:center;gap:28px;height:68px}
-.dB-brand{display:flex;align-items:baseline;gap:10px;text-decoration:none;font-family:var(--serif);font-size:1.35rem}
-.dB-brand small{font:700 .66rem/1 var(--text);letter-spacing:.14em;text-transform:uppercase;color:var(--stamp);border:1.5px solid var(--stamp);padding:4px 6px 3px;transform:rotate(-3deg);display:inline-block}
+.dB-nav .dB-wrap{display:flex;align-items:center;gap:20px;height:68px}
+.dB-brand{display:flex;align-items:baseline;gap:10px;text-decoration:none;font-family:var(--serif);font-size:1.35rem;white-space:nowrap}
 .dB-nav ul{display:flex;gap:24px;list-style:none;margin:0 0 0 auto;padding:0;font-size:.95rem}
 .dB-nav ul a{text-decoration:none;color:var(--blue-2)}
 .dB-nav ul a:hover{color:var(--blue);text-decoration:underline}
-.dB .dB-btn{display:inline-flex;align-items:center;gap:10px;min-height:50px;padding:0 22px;background:var(--blue);color:var(--white);font:700 1rem/1 var(--text);text-decoration:none;border:0;border-radius:0;cursor:pointer;position:relative}
+.dB-tools{display:flex;align-items:center;gap:12px}
+.dB-nav ul + .dB-tools{margin-left:0}
+.dB-nav .dB-brand + .dB-tools{margin-left:auto}
+.dB-lang{font-size:.92rem;font-weight:700;text-decoration:none !important;padding:8px 4px;color:var(--blue-2)}
+.dB-lang:hover{color:var(--blue)}
+.dB .dB-btn{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:50px;padding:0 22px;background:var(--blue);color:var(--white);font:700 1rem/1.2 var(--text);text-decoration:none;border:0;border-radius:0;cursor:pointer;position:relative}
 .dB-btn::before{content:"";position:absolute;left:0;right:0;top:-5px;height:5px;background:radial-gradient(circle at 5px 5px, transparent 2.5px, var(--blue) 3px) 0 0/10px 10px repeat-x}
 .dB .dB-btn:hover{background:#1C2563}
 .dB-btn:hover::before{background:radial-gradient(circle at 5px 5px, transparent 2.5px, #1C2563 3px) 0 0/10px 10px repeat-x}
+.dB .dB-btn.is-soon,.dB .dB-btn[aria-disabled="true"]{background:var(--pink-2);color:var(--blue-2);cursor:default;box-shadow:inset 0 0 0 1.5px var(--rule)}
+.dB-btn.is-soon::before,.dB-btn[aria-disabled="true"]::before{background:radial-gradient(circle at 5px 5px, transparent 2.5px, var(--pink-2) 3px) 0 0/10px 10px repeat-x}
 .dB-link{display:inline-flex;align-items:center;gap:8px;min-height:50px;font-weight:700;color:var(--blue);text-decoration:underline;text-decoration-thickness:1.5px;text-underline-offset:5px}
 .dB-link .num{font-weight:400;color:var(--blue-2)}
 .dB-nav .dB-btn{min-height:40px;padding:0 16px;font-size:.92rem}
 .dB .dB-gh{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:0 14px;border:1.5px solid var(--blue);color:var(--blue);font:700 .92rem/1 var(--text);text-decoration:none}
 .dB .dB-gh:hover{background:var(--blue);color:var(--white)}
-.dB-install .dB-gh{min-height:50px;padding:0 20px;font-size:1rem;margin-top:26px;justify-self:start;grid-column:1 / span 5}
 
-/* hero */
-.dB-hero .dB-wrap{display:grid;grid-template-columns:repeat(12,1fr);gap:24px;padding-block:clamp(48px,6vw,88px) clamp(64px,7vw,104px);align-items:center}
+.dB-hero .dB-wrap{display:grid;grid-template-columns:repeat(12,1fr);gap:24px;padding-block:clamp(40px,6vw,88px) clamp(56px,7vw,104px);align-items:center}
 .dB-copy{grid-column:1 / span 6;display:grid;gap:26px}
 .dB-lede{font-size:1.15rem;color:var(--blue-2);max-width:42ch}
 .dB-lede strong{color:var(--blue)}
 .dB-actions{display:flex;flex-wrap:wrap;align-items:center;gap:14px 26px;margin-top:4px}
 .dB-carbon{font-size:.92rem;color:var(--blue-2);border-top:2px dashed var(--rule);padding-top:14px;max-width:44ch}
 .dB-carbon b{color:var(--blue)}
-.dB-carbon em{font-style:normal;font:700 .66rem/1 var(--text);letter-spacing:.14em;text-transform:uppercase;color:var(--stamp);margin-right:8px}
 
-.dB-pad{grid-column:7 / span 6;margin-left:12px;background:var(--pink-2);padding:18px 18px 0;position:relative}
+.dB-pad{grid-column:7 / span 6;margin-left:12px;background:var(--pink-2);padding:18px 18px 0;position:relative;min-width:0}
 .dB-pad-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;font-size:.84rem;color:var(--blue-2);padding:0 4px 12px}
 .dB-pad-head strong{font-family:var(--serif);font-weight:400;font-size:1.2rem;color:var(--blue)}
 .dB-slips{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:12px}
@@ -98,35 +105,32 @@ section{scroll-margin-top:16px}
 .dB-slip.asked:not(.stamped) .dB-circle{opacity:1}
 .dB-slip.asked:not(.stamped) .dB-circle ellipse{stroke-dashoffset:0;transition:stroke-dashoffset .7s ease-out}
 .dB-copyline{margin-top:14px;background:var(--pink);border-top:2px dashed var(--rule);padding:14px 4px 18px;display:flex;flex-wrap:wrap;align-items:center;gap:10px 22px}
-.dB-copyline .lbl{font:700 .66rem/1 var(--text);letter-spacing:.14em;text-transform:uppercase;color:var(--stamp);border:1.5px solid var(--stamp);padding:4px 6px 3px}
 .dB-copyline span{font-size:.9rem;color:var(--blue-2)}
 .dB-copyline b{color:var(--blue);font-size:1.05rem}
 .dB-copyline .eur b{font-family:var(--serif);font-weight:400;font-size:1.6rem;color:var(--stamp)}
 .dB-copyline .dB-btn{margin-left:auto;min-height:44px}
 .dB-caption{grid-column:7 / span 6;font-size:.8rem;color:var(--blue-2);margin-top:-12px}
 
-/* sections */
-.dB-sec{padding-block:clamp(80px,9vw,128px);border-top:1px solid var(--rule)}
-.dB-head{display:grid;grid-template-columns:repeat(12,1fr);gap:24px;margin-bottom:clamp(40px,5vw,64px)}
+.dB-sec{padding-block:clamp(64px,9vw,128px);border-top:1px solid var(--rule)}
+.dB-head{display:grid;grid-template-columns:repeat(12,1fr);gap:24px;margin-bottom:clamp(36px,5vw,64px)}
 .dB-head h2{grid-column:1 / span 7}
 .dB-head p{grid-column:1 / span 6;margin-top:20px;color:var(--blue-2);font-size:1.08rem}
 .dB-rack{display:grid;grid-template-columns:repeat(8,1fr);gap:14px}
 .dB-imp{border:2px solid rgba(38,49,122,.55);outline:1px solid rgba(38,49,122,.35);outline-offset:2px;aspect-ratio:1.15;display:grid;place-content:center;justify-items:center;gap:8px;padding:8px;color:var(--blue);filter:url(#dB-ink);text-align:center}
-.dB-imp svg{width:24px;height:24px;stroke-width:1.6}
-.dB-imp span{font:700 .64rem/1.15 var(--stampface);font-variation-settings:"wdth" 70;letter-spacing:.06em;text-transform:uppercase}
+.dB-imp .icon{width:24px;height:24px;stroke-width:1.6}
+.dB-imp span{font:700 .64rem/1.15 var(--stampface);font-variation-settings:"wdth" 70;letter-spacing:.06em;text-transform:uppercase;overflow-wrap:anywhere}
 .dB-imp:nth-child(3n){transform:rotate(-2deg)}
 .dB-imp:nth-child(4n+1){transform:rotate(1.5deg)}
 .dB-pile{margin-top:clamp(48px,6vw,80px);display:grid;grid-template-columns:repeat(12,1fr);gap:24px;align-items:end}
-.dB-stack{grid-column:1 / span 7;display:flex;flex-direction:column-reverse;gap:0}
-.dB-stack{gap:1px !important}
+.dB-stack{grid-column:1 / span 7;display:flex;flex-direction:column-reverse;gap:1px}
 .dB-stack i{display:block;height:2px;background:var(--white);box-shadow:0 1px 0 rgba(38,49,122,.18);margin-left:calc(var(--o) * 1px);margin-right:calc((12 - var(--o)) * 1px)}
 .dB-stack i.now{background:#8E95C4}
 .dB-pile-text{grid-column:9 / span 4;display:grid;gap:10px}
 .dB-pile-text strong{font-family:var(--serif);font-weight:400;font-size:clamp(4rem,8vw,6.5rem);line-height:.9}
 .dB-pile-text p{color:var(--blue-2)}
 
-.dB-form{display:grid;grid-template-columns:repeat(4,1fr);border:2px solid var(--blue);background:var(--white)}
-.dB-q{border-right:1px solid var(--blue);display:flex;flex-direction:column}
+.dB-form{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,1fr);border:2px solid var(--blue);background:var(--white)}
+.dB-q{border-right:1px solid var(--blue);display:flex;flex-direction:column;min-width:0}
 .dB-q:last-child{border-right:0}
 .dB-q-bar{background:var(--blue);color:var(--white);padding:9px 14px;font:700 .8rem/1.2 var(--text);letter-spacing:.06em;text-transform:uppercase;display:flex;justify-content:space-between;gap:8px}
 .dB-q-bar span:last-child{opacity:.75;font-weight:400;letter-spacing:.02em;text-transform:none}
@@ -135,10 +139,9 @@ section{scroll-margin-top:16px}
 .dB-field .val{font-weight:700}
 .dB-field .dB-mini{justify-self:start;margin-top:4px;border:2px solid var(--stamp);color:var(--stamp);font:850 .78rem/1 var(--stampface);font-variation-settings:"wdth" 62;text-transform:uppercase;padding:4px 7px;transform:rotate(-4deg);filter:url(#dB-ink)}
 .dB-field .eur{font-family:var(--serif);font-weight:400;font-size:1.5rem;color:var(--stamp)}
-.dB-q h3{padding:0 14px}
 .dB-q p{padding:6px 14px 18px;font-size:.94rem;color:var(--blue-2)}
 .dB-typed{margin-top:clamp(40px,5vw,64px);display:grid;grid-template-columns:repeat(12,1fr);gap:24px;align-items:start}
-.dB-typed blockquote{grid-column:1 / span 7;margin:0;background:var(--white);padding:26px 30px;font-family:var(--serif);font-size:clamp(1.3rem,2.2vw,1.8rem);line-height:1.3;position:relative}
+.dB-typed blockquote{grid-column:1 / span 7;margin:0;background:var(--white);padding:26px 30px;font-family:var(--serif);font-size:clamp(1.2rem,2.2vw,1.8rem);line-height:1.3;position:relative}
 .dB-typed blockquote::before{content:"";position:absolute;left:0;right:0;top:0;border-top:2px dashed var(--rule)}
 .dB-typed p{grid-column:9 / span 4;color:var(--blue-2);font-size:.98rem}
 
@@ -154,14 +157,13 @@ section{scroll-margin-top:16px}
 .dB-checks span{grid-column:2;color:var(--blue-2);font-size:.95rem}
 
 .dB-run{display:grid;grid-template-columns:repeat(12,1fr);gap:24px;align-items:start}
-.dB-sheet{grid-column:1 / span 8;background:var(--white);padding:16px 16px 12px;position:relative;box-shadow:0 14px 30px -20px rgba(38,49,122,.55)}
+.dB-sheet{grid-column:1 / span 8;margin:0;background:var(--white);padding:16px 16px 12px;position:relative;box-shadow:0 14px 30px -20px rgba(38,49,122,.55);min-width:0}
 .dB-sheet::before{content:"";position:absolute;left:0;right:0;top:0;border-top:2px dashed var(--rule)}
 .dB-yt{position:relative;aspect-ratio:16/9;background:#1b1f3a;overflow:hidden}
 .dB-yt img,.dB-yt iframe{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border:0;display:block}
-.dB-sheet figcaption{display:flex;justify-content:space-between;gap:12px;font-size:.78rem;color:var(--blue-2);margin-top:10px}
+.dB-sheet figcaption{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;font-size:.78rem;color:var(--blue-2);margin-top:10px}
 .dB-play{position:absolute;inset:0;display:grid;place-items:end end;padding:clamp(12px,2.5vw,28px);background:rgba(38,49,122,.06);border:0;cursor:pointer}
 .dB-play span{display:inline-flex;align-items:center;gap:10px;background:var(--blue);color:var(--white);padding:14px 20px;font:700 1rem/1 var(--text)}
-.dB-play[hidden]{display:none}
 .dB-yt img{transition:transform .6s cubic-bezier(.22,1,.36,1)}
 .dB-play{transition:background-color .35s cubic-bezier(.22,1,.36,1)}
 .dB-play span{position:relative;transition:transform .35s cubic-bezier(.22,1,.36,1),box-shadow .35s cubic-bezier(.22,1,.36,1),background-color .35s cubic-bezier(.22,1,.36,1)}
@@ -174,36 +176,47 @@ section{scroll-margin-top:16px}
 .dB-play:hover span::after{animation:none}
 @keyframes dBpulse{0%{opacity:.55;transform:scale(1)}70%,100%{opacity:0;transform:scale(1.14,1.4)}}
 .dB-log{grid-column:9 / span 4;display:grid;gap:0}
-.dB-log h2{font-size:clamp(1.9rem,3vw,2.6rem);margin-bottom:22px}
+.dB-log h2{font-size:clamp(1.7rem,3vw,2.6rem);margin-bottom:22px}
 .dB-log ol{list-style:none;margin:0;padding:0}
 .dB-log li{display:grid;grid-template-columns:48px 1fr;gap:12px;padding:12px 0;border-bottom:2px dashed var(--rule);font-size:.95rem}
 .dB-log time{color:var(--blue-2);font-size:.85rem;padding-top:2px}
 .dB-log .eur{font-family:var(--serif);font-size:2.6rem;line-height:1;color:var(--stamp);display:block;margin-bottom:4px}
 
 .dB-notes{display:grid;grid-template-columns:repeat(12,1fr);gap:24px}
-.dB-notes h2{grid-column:1 / span 4;font-size:clamp(1.8rem,2.8vw,2.4rem)}
+.dB-notes h2{grid-column:1 / span 4;font-size:clamp(1.7rem,2.8vw,2.4rem)}
 .dB-notes ol{grid-column:6 / span 7;margin:0;padding:0 0 0 1.4em;display:grid;gap:14px;font-size:.96rem;color:var(--blue-2)}
 .dB-notes li::marker{font-family:var(--serif);color:var(--blue)}
 .dB-notes b{color:var(--blue)}
 
 .dB-install{background:var(--white);border-top:2px dashed var(--rule)}
-.dB-install .dB-wrap{display:grid;grid-template-columns:repeat(12,1fr);gap:24px;padding-block:clamp(80px,9vw,120px)}
-.dB-install .dB-wrap{grid-template-rows:auto auto 1fr;align-items:start}
-.dB-install h2{grid-column:1 / span 5}
-.dB-install .intro{grid-column:1 / span 5;color:var(--blue-2);margin-top:18px}
-.dB-steps{grid-column:7 / span 6;grid-row:1 / span 3;list-style:none;margin:0;padding:0;display:grid;gap:14px;counter-reset:q}
-.dB-steps li{counter-increment:q;border:1px solid var(--blue);display:grid;grid-template-columns:52px 1fr}
+.dB-install .dB-wrap{display:grid;grid-template-columns:repeat(12,1fr);gap:24px 24px;padding-block:clamp(64px,9vw,120px);align-items:start}
+.dB-ask-col{grid-column:1 / span 6;display:grid;gap:22px;justify-items:start}
+.dB-ask-col .intro{color:var(--blue-2)}
+.dB-signup{width:100%;max-width:520px;border:1.5px solid var(--blue);padding:20px 20px 22px;display:grid;gap:14px;background:var(--pink);position:relative}
+.dB-signup::before{content:"";position:absolute;left:0;right:0;top:0;border-top:2px dashed var(--rule)}
+.dB-signup h3{font-size:1.15rem}
+.dB-signup label.f{display:grid;gap:6px;font-weight:700;font-size:.92rem}
+.dB-signup input[type=email]{font:400 1rem/1.2 var(--text);min-height:48px;padding:0 14px;border:1.5px solid var(--blue);background:var(--white);color:var(--blue);border-radius:0;width:100%}
+.dB-signup input[type=email]::placeholder{color:var(--pencil)}
+.dB-consent{display:grid;grid-template-columns:22px 1fr;gap:10px;font-size:.84rem;color:var(--blue-2);align-items:start}
+.dB-consent input{width:20px;height:20px;margin:2px 0 0;accent-color:var(--blue)}
+.dB-signup .dB-btn{justify-self:start;margin-top:6px}
+.dB-hp{position:absolute !important;left:-9999px;width:1px;height:1px;overflow:hidden}
+.dB-steps{grid-column:8 / span 5;list-style:none;margin:0;padding:0;display:grid;gap:14px;counter-reset:q}
+.dB-steps li{counter-increment:q;border:1px solid var(--blue);display:grid;grid-template-columns:52px 1fr;background:var(--white)}
 .dB-steps li::before{content:counter(q);background:var(--blue);color:var(--white);display:grid;place-items:center;font-family:var(--serif);font-size:1.6rem}
 .dB-steps div{padding:14px 16px;display:grid;gap:4px}
 .dB-steps span{color:var(--blue-2);font-size:.95rem}
-.dB-steps code{font-size:.88em;background:var(--pink);padding:1px 5px}
-.dB footer,.dB-foot{background:var(--pink);border-top:1px solid var(--rule)}
+.dB-foot{background:var(--pink);border-top:1px solid var(--rule)}
 .dB-foot .dB-wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px 40px;padding-block:28px 36px;font-size:.86rem;color:var(--blue-2)}
+.dB-foot nav{display:flex;flex-wrap:wrap;gap:8px 20px}
 
 @media (max-width:1080px){
   .dB-nav ul{display:none}
-  .dB-nav .dB-gh{margin-left:auto}
+  .dB-nav .dB-wrap{gap:14px}
+  .dB-nav .dB-brand + ul + .dB-tools,.dB-nav .dB-tools{margin-left:auto}
   .dB-copy,.dB-pad,.dB-caption{grid-column:1 / -1}
+  .dB-pad{margin-left:0}
   .dB-caption{margin-top:0}
   .dB-head h2,.dB-head p{grid-column:1 / -1}
   .dB-rack{grid-template-columns:repeat(4,1fr)}
@@ -212,21 +225,23 @@ section{scroll-margin-top:16px}
   .dB-q:nth-child(2){border-right:0}
   .dB-q:nth-child(-n+2){border-bottom:1px solid var(--blue)}
   .dB-typed blockquote,.dB-typed p{grid-column:1 / -1}
-  .dB-slot,.dB-checks,.dB-sheet,.dB-log,.dB-notes h2,.dB-notes ol,.dB-install h2,.dB-install .intro,.dB-steps{grid-column:1 / -1;grid-row:auto}
+  .dB-slot,.dB-checks,.dB-sheet,.dB-log,.dB-notes h2,.dB-notes ol,.dB-ask-col,.dB-steps{grid-column:1 / -1}
 }
 @media (max-width:620px){
   .dB-nav .dB-btn{display:none}
-  .dB-install .dB-gh{grid-column:1 / -1}
+  .dB-gh span{display:none}
+  .dB .dB-gh{padding:0 12px}
   .dB-slips{grid-template-columns:1fr}
   .dB-pad{padding:14px 12px 0}
   .dB-form{grid-template-columns:1fr}
   .dB-q{border-right:0;border-bottom:1px solid var(--blue)}
   .dB-q:last-child{border-bottom:0}
-  .dB-copyline .dB-btn{margin-left:0;width:100%;justify-content:center}
-  .dB-rack{grid-template-columns:repeat(3,1fr)}
+  .dB-copyline .dB-btn{margin-left:0;width:100%}
+  .dB-rack{grid-template-columns:repeat(3,1fr);gap:10px}
+  .dB-actions .dB-btn{width:100%}
+  .dB-signup .dB-btn{width:100%}
 }
 @media (prefers-reduced-motion: reduce){.dB *{transition:none !important;animation:none !important}}
-
 </style>
 </head>
 <body>
@@ -237,19 +252,40 @@ section{scroll-margin-top:16px}
       <feColorMatrix in="n" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -1.1 1.45" result="m"/>
       <feComposite in="SourceGraphic" in2="m" operator="in"/>
     </filter>
+    <symbol id="i-github" viewBox="0 0 24 24"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4" /> <path d="M9 18c-4.51 2-5-2-7-2" /></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3" /></symbol>
+    <symbol id="i-car" viewBox="0 0 24 24"><path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2" /> <circle cx="7" cy="17" r="2" /> <path d="M9 17h6" /> <circle cx="17" cy="17" r="2" /></symbol>
+    <symbol id="i-bike" viewBox="0 0 24 24"><circle cx="18.5" cy="17.5" r="3.5" /> <circle cx="5.5" cy="17.5" r="3.5" /> <circle cx="15" cy="5" r="1" /> <path d="M12 17.5V14l-3-3 4-3 2 3h2" /></symbol>
+    <symbol id="i-utensils" viewBox="0 0 24 24"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2" /> <path d="M7 2v20" /> <path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7" /></symbol>
+    <symbol id="i-scissors" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3" /> <path d="M8.12 8.12 12 12" /> <path d="M20 4 8.12 15.88" /> <circle cx="6" cy="18" r="3" /> <path d="M14.8 14.8 20 20" /></symbol>
+    <symbol id="i-heart-pulse" viewBox="0 0 24 24"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" /> <path d="M3.22 12H9.5l.5-1 2 4.5 2-7 1.5 3.5h5.27" /></symbol>
+    <symbol id="i-graduation-cap" viewBox="0 0 24 24"><path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z" /> <path d="M22 10v6" /> <path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5" /></symbol>
+    <symbol id="i-house" viewBox="0 0 24 24"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" /> <path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></symbol>
+    <symbol id="i-hand-heart" viewBox="0 0 24 24"><path d="M11 14h2a2 2 0 1 0 0-4h-3c-.6 0-1.1.2-1.4.6L3 16" /> <path d="m7 20 1.6-1.4c.3-.4.8-.6 1.4-.6h4c1.1 0 2.1-.4 2.8-1.2l4.6-4.4a2 2 0 0 0-2.75-2.91l-4.2 3.9" /> <path d="m2 15 6 6" /> <path d="M19.5 8.5c.7-.7 1.5-1.6 1.5-2.7A2.73 2.73 0 0 0 16 4a2.78 2.78 0 0 0-5 1.8c0 1.2.8 2 1.5 2.8L16 12Z" /></symbol>
+    <symbol id="i-paw-print" viewBox="0 0 24 24"><circle cx="11" cy="4" r="2" /> <circle cx="18" cy="8" r="2" /> <circle cx="20" cy="16" r="2" /> <path d="M9 10a5 5 0 0 1 5 5v3.5a3.5 3.5 0 0 1-6.84 1.045Q6.52 17.48 4.46 16.84A3.5 3.5 0 0 1 5.5 10Z" /></symbol>
+    <symbol id="i-tram-front" viewBox="0 0 24 24"><rect width="16" height="16" x="4" y="3" rx="2" /> <path d="M4 11h16" /> <path d="M12 3v8" /> <path d="m8 19-2 3" /> <path d="m18 22-2-3" /> <path d="M8 15h.01" /> <path d="M16 15h.01" /></symbol>
+    <symbol id="i-dumbbell" viewBox="0 0 24 24"><path d="M14.4 14.4 9.6 9.6" /> <path d="M18.657 21.485a2 2 0 1 1-2.829-2.828l-1.767 1.768a2 2 0 1 1-2.829-2.829l6.364-6.364a2 2 0 1 1 2.829 2.829l-1.768 1.767a2 2 0 1 1 2.828 2.829z" /> <path d="m21.5 21.5-1.4-1.4" /> <path d="M3.9 3.9 2.5 2.5" /> <path d="M6.404 12.768a2 2 0 1 1-2.829-2.829l1.768-1.767a2 2 0 1 1-2.828-2.829l2.828-2.828a2 2 0 1 1 2.829 2.828l1.767-1.768a2 2 0 1 1 2.829 2.829z" /></symbol>
+    <symbol id="i-newspaper" viewBox="0 0 24 24"><path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2" /> <path d="M18 14h-8" /> <path d="M15 18h-5" /> <path d="M10 6h8v4h-8V6Z" /></symbol>
+    <symbol id="i-book-open" viewBox="0 0 24 24"><path d="M12 7v14" /> <path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z" /></symbol>
+    <symbol id="i-drama" viewBox="0 0 24 24"><path d="M10 11h.01" /> <path d="M14 6h.01" /> <path d="M18 6h.01" /> <path d="M6.5 13.1h.01" /> <path d="M22 5c0 9-4 12-6 12s-6-3-6-12c0-2 2-3 6-3s6 1 6 3" /> <path d="M17.4 9.9c-.8.8-2 .8-2.8 0" /> <path d="M10.1 7.1C9 7.2 7.7 7.7 6 8.6c-3.5 2-4.7 3.9-3.7 5.6 4.5 7.8 9.5 8.4 11.2 7.4.9-.5 1.9-2.1 1.9-4.7" /> <path d="M9.1 16.5c.3-1.1 1.4-1.7 2.4-1.4" /></symbol>
+    <symbol id="i-landmark" viewBox="0 0 24 24"><line x1="3" x2="21" y1="22" y2="22" /> <line x1="6" x2="6" y1="18" y2="11" /> <line x1="10" x2="10" y1="18" y2="11" /> <line x1="14" x2="14" y1="18" y2="11" /> <line x1="18" x2="18" y1="18" y2="11" /> <polygon points="12 2 20 7 4 7" /></symbol>
+    <symbol id="i-shopping-basket" viewBox="0 0 24 24"><path d="m15 11-1 9" /> <path d="m19 11-4-7" /> <path d="M2 11h20" /> <path d="m3.5 11 1.6 7.4a2 2 0 0 0 2 1.6h9.8a2 2 0 0 0 2-1.6l1.7-7.4" /> <path d="M4.5 15.5h15" /> <path d="m5 11 4-7" /> <path d="m9 11 1 9" /></symbol>
   </svg>
 
   <header class="dB-nav">
     <div class="dB-wrap">
-      <a class="dB-brand" href="#b-top">e-Fatura Rescue</a>
+      <a class="dB-brand" href="/">e-Fatura Rescue</a>
       <ul>
-        <li><a href="#b-how">How it decides</a></li>
-        <li><a href="#b-never">What it won't press</a></li>
-        <li><a href="#b-run">Demo</a></li>
-        <li><a href="#b-limits">Limits</a></li>
+        <li><a href="#b-how">Como decide</a></li>
+        <li><a href="#b-never">O que nunca faz</a></li>
+        <li><a href="#b-run">Demonstração</a></li>
+        <li><a href="#b-limits">Limites</a></li>
       </ul>
-      <a class="dB-gh" href="https://github.com/clementiano9/efatura-rescue" target="_blank" rel="noopener"><i data-lucide="github" class="icon"></i>GitHub</a>
-      <a class="dB-btn" href="#b-install">Get the preview</a>
+      <div class="dB-tools">
+        <a class="dB-lang" href="/en/" hreflang="en" lang="en">English</a>
+        <a class="dB-gh" href="https://github.com/clementiano9/efatura-rescue" target="_blank" rel="noopener" aria-label="GitHub"><svg class="icon" aria-hidden="true"><use href="#i-github"/></svg><span>GitHub</span></a>
+        <a class="dB-btn" data-store data-live="Instalar" href="#b-install"><span class="lbl">Receber aviso</span></a>
+      </div>
     </div>
   </header>
 
@@ -257,67 +293,68 @@ section{scroll-margin-top:16px}
     <section class="dB-hero" aria-labelledby="b-title">
       <div class="dB-wrap">
         <div class="dB-copy">
-          <h1 id="b-title">Every pending invoice, stamped with its IRS category.</h1>
-          <p class="dB-lede">A Chrome extension for e-Fatura’s pending-invoices page. It works out the category for each invoice and stamps it when it’s sure. The rest get a pencil mark for you. <strong>Submeter stays your click.</strong></p>
+          <h1 id="b-title">Cada fatura pendente, carimbada com a categoria do IRS.</h1>
+          <p class="dB-lede">Uma extensão do Chrome para a página de faturas pendentes do <span style="white-space:nowrap">e-Fatura</span>. Descobre a categoria de cada fatura e carimba-a quando tem a certeza. As restantes ficam marcadas a lápis para si. <strong>O Submeter continua a ser um clique seu.</strong></p>
           <div class="dB-actions">
-            <a class="dB-btn" href="#b-install">Get the preview</a>
-            <a class="dB-link" href="#b-run"><i data-lucide="play" class="icon"></i>Watch the demo <span class="num">0:29</span></a>
+            <a class="dB-btn is-soon" data-store data-live="Instalar na Chrome Web Store" aria-disabled="true" tabindex="-1"><span class="lbl">Brevemente na Chrome Web Store</span></a>
+            <a class="dB-link" href="#b-run"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg>Ver a demonstração <span class="num">0:29</span></a>
+            <a class="dB-link" data-soon-only href="#b-install">Receber aviso</a>
           </div>
-          <p class="dB-carbon">In the demo, all <b class="num">50</b> pending invoices are stamped about two seconds after pressing Sort.</p>
+          <p class="dB-carbon">Na demonstração, as <b class="num">50</b> faturas pendentes ficam carimbadas cerca de dois segundos depois de carregar em Ordenar.</p>
         </div>
 
         <div class="dB-pad">
           <div class="dB-pad-head"><strong>Faturas pendentes</strong><span class="num">Nº 01 – 06</span></div>
-          <ol class="dB-slips" id="b-slips" aria-label="Example pending invoices">
+          <ol class="dB-slips" id="b-slips" aria-label="Exemplo de faturas pendentes">
             <li class="dB-slip" data-final="ok" data-d="2.26"><span class="dB-slip-no num">Nº 01</span><strong class="dB-merchant">Metropolitano Lisboa EP</strong><span class="dB-total num">40,00 €</span><span class="dB-nif num">NIF 500192855</span><span class="dB-stamp" aria-hidden="true"><b>Passe público</b><i>Jev 100%</i></span></li>
             <li class="dB-slip" data-final="ok" data-d="0.3825"><span class="dB-slip-no num">Nº 02</span><strong class="dB-merchant">Ibersol Restauração SA</strong><span class="dB-total num">22,15 €</span><span class="dB-nif num">NIF 501991360</span><span class="dB-stamp" aria-hidden="true"><b>Restauração</b><i>Jev 99%</i></span></li>
             <li class="dB-slip" data-final="ok" data-d="4.3995"><span class="dB-slip-no num">Nº 03</span><strong class="dB-merchant">Pingo Doce Distribuição Alimentar</strong><span class="dB-total num">12,57 €</span><span class="dB-nif num">NIF 500829993</span><span class="dB-stamp" aria-hidden="true"><b>Outros</b><i>Jev 98%</i></span></li>
             <li class="dB-slip" data-final="ask" data-d="0.446"><span class="dB-slip-no num">Nº 04</span><strong class="dB-merchant">Daufood Portugal Unipessoal</strong><span class="dB-total num">15,90 €</span><span class="dB-nif num">NIF 513146091</span>
               <svg class="dB-circle" viewBox="0 0 92 44" aria-hidden="true"><ellipse cx="46" cy="22" rx="42" ry="17" transform="rotate(-4 46 22)"/></svg>
-              <span class="dB-ask"><em>Restauração? 68%</em><button type="button" id="b-use">Stamp Restauração</button></span>
-              <span class="dB-stamp" aria-hidden="true"><b>Restauração</b><i>Your pick</i></span></li>
+              <span class="dB-ask"><em>Restauração? 68%</em><button type="button" id="b-use">Carimbar Restauração</button></span>
+              <span class="dB-stamp" aria-hidden="true"><b>Restauração</b><i>A sua escolha</i></span></li>
             <li class="dB-slip" data-final="ok" data-d="14.6475"><span class="dB-slip-no num">Nº 05</span><strong class="dB-merchant">Modelo Continente Hipermercados</strong><span class="dB-total num">41,85 €</span><span class="dB-nif num">NIF 502011475</span><span class="dB-stamp" aria-hidden="true"><b>Outros</b><i>Jev 99%</i></span></li>
             <li class="dB-slip" data-final="ok" data-d="2.26"><span class="dB-slip-no num">Nº 06</span><strong class="dB-merchant">Metropolitano Lisboa EP</strong><span class="dB-total num">40,00 €</span><span class="dB-nif num">NIF 500192855</span><span class="dB-stamp" aria-hidden="true"><b>Passe público</b><i>Jev 100%</i></span></li>
           </ol>
           <div class="dB-copyline">
-            <span><b class="num" id="b-done">0</b> stamped</span>
-            <span><b class="num" id="b-you">0</b> for you</span>
-            <span class="eur"><b class="num" id="b-eur">€0.00</b> to submit</span>
-            <button class="dB-btn" type="button" id="b-sort">Sort pending invoices</button>
+            <span><b class="num" id="b-done">0</b> carimbadas</span>
+            <span><b class="num" id="b-you">0</b> para si</span>
+            <span class="eur"><b class="num" id="b-eur">0,00 €</b> para submeter</span>
+            <button class="dB-btn" type="button" id="b-sort">Ordenar faturas pendentes</button>
           </div>
-          <p class="sr-only" id="b-status" role="status" aria-live="polite" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)"></p>
+          <p class="sr-only" id="b-status" role="status" aria-live="polite"></p>
         </div>
-        <p class="dB-caption">Example invoices and total. Merchants from the demo; deductions use the extension’s 2025 rules.</p>
+        <p class="dB-caption">Faturas e total de exemplo. Comerciantes da demonstração; as deduções usam as regras de 2025 da extensão.</p>
       </div>
     </section>
 
     <section class="dB-sec" aria-labelledby="b-problem">
       <div class="dB-wrap">
         <div class="dB-head">
-          <h2 id="b-problem">Sixteen stamps. No bulk edit.</h2>
-          <p>The portal gives every pending invoice its own row of sixteen category buttons. You press one per invoice, confirm a pop-up when a merchant repeats, and turn the page.</p>
+          <h2 id="b-problem">Dezasseis carimbos. Sem edição em massa.</h2>
+          <p>O portal dá a cada fatura pendente uma fila de dezasseis botões de categoria. Carrega num por fatura, confirma uma janela quando o comerciante se repete e passa à página seguinte.</p>
         </div>
         <div class="dB-rack" aria-hidden="true">
-          <div class="dB-imp"><i data-lucide="car"></i><span>Reparação automóvel</span></div>
-          <div class="dB-imp"><i data-lucide="bike"></i><span>Reparação motociclos</span></div>
-          <div class="dB-imp"><i data-lucide="utensils"></i><span>Restauração</span></div>
-          <div class="dB-imp"><i data-lucide="scissors"></i><span>Cabeleireiro</span></div>
-          <div class="dB-imp"><i data-lucide="heart-pulse"></i><span>Saúde</span></div>
-          <div class="dB-imp"><i data-lucide="graduation-cap"></i><span>Educação</span></div>
-          <div class="dB-imp"><i data-lucide="house"></i><span>Imóveis</span></div>
-          <div class="dB-imp"><i data-lucide="hand-heart"></i><span>Lares</span></div>
-          <div class="dB-imp"><i data-lucide="paw-print"></i><span>Veterinário</span></div>
-          <div class="dB-imp"><i data-lucide="tram-front"></i><span>Passe público</span></div>
-          <div class="dB-imp"><i data-lucide="dumbbell"></i><span>Ginásios</span></div>
-          <div class="dB-imp"><i data-lucide="newspaper"></i><span>Jornais</span></div>
-          <div class="dB-imp"><i data-lucide="book-open"></i><span>Livros</span></div>
-          <div class="dB-imp"><i data-lucide="drama"></i><span>Artes</span></div>
-          <div class="dB-imp"><i data-lucide="landmark"></i><span>Museus</span></div>
-          <div class="dB-imp"><i data-lucide="shopping-basket"></i><span>Outros</span></div>
+          <div class="dB-imp"><svg class="icon" aria-hidden="true"><use href="#i-car"/></svg><span>Reparação automóvel</span></div>
+          <div class="dB-imp"><svg class="icon" aria-hidden="true"><use href="#i-bike"/></svg><span>Reparação motociclos</span></div>
+          <div class="dB-imp"><svg class="icon" aria-hidden="true"><use href="#i-utensils"/></svg><span>Restauração</span></div>
+          <div class="dB-imp"><svg class="icon" aria-hidden="true"><use href="#i-scissors"/></svg><span>Cabeleireiro</span></div>
+          <div class="dB-imp"><svg class="icon" aria-hidden="true"><use href="#i-heart-pulse"/></svg><span>Saúde</span></div>
+          <div class="dB-imp"><svg class="icon" aria-hidden="true"><use href="#i-graduation-cap"/></svg><span>Educação</span></div>
+          <div class="dB-imp"><svg class="icon" aria-hidden="true"><use href="#i-house"/></svg><span>Imóveis</span></div>
+          <div class="dB-imp"><svg class="icon" aria-hidden="true"><use href="#i-hand-heart"/></svg><span>Lares</span></div>
+          <div class="dB-imp"><svg class="icon" aria-hidden="true"><use href="#i-paw-print"/></svg><span>Veterinário</span></div>
+          <div class="dB-imp"><svg class="icon" aria-hidden="true"><use href="#i-tram-front"/></svg><span>Passe público</span></div>
+          <div class="dB-imp"><svg class="icon" aria-hidden="true"><use href="#i-dumbbell"/></svg><span>Ginásios</span></div>
+          <div class="dB-imp"><svg class="icon" aria-hidden="true"><use href="#i-newspaper"/></svg><span>Jornais</span></div>
+          <div class="dB-imp"><svg class="icon" aria-hidden="true"><use href="#i-book-open"/></svg><span>Livros</span></div>
+          <div class="dB-imp"><svg class="icon" aria-hidden="true"><use href="#i-drama"/></svg><span>Artes</span></div>
+          <div class="dB-imp"><svg class="icon" aria-hidden="true"><use href="#i-landmark"/></svg><span>Museus</span></div>
+          <div class="dB-imp"><svg class="icon" aria-hidden="true"><use href="#i-shopping-basket"/></svg><span>Outros</span></div>
         </div>
         <div class="dB-pile">
-          <div class="dB-stack" id="b-stack" role="img" aria-label="A pile of 134 pending invoices, the top 50 highlighted"></div>
-          <div class="dB-pile-text"><strong class="num">134</strong><p>pending invoices in the demo. The portal hands them over 50 at a time, from the top of the pile.</p></div>
+          <div class="dB-stack" id="b-stack" role="img" aria-label="Uma pilha de 134 faturas pendentes, com as 50 do topo destacadas"></div>
+          <div class="dB-pile-text"><strong class="num">134</strong><p>faturas pendentes na demonstração. O portal entrega-as 50 de cada vez, começando pelas mais recentes.</p></div>
         </div>
       </div>
     </section>
@@ -325,26 +362,26 @@ section{scroll-margin-top:16px}
     <section class="dB-sec" id="b-how" aria-labelledby="b-how-title">
       <div class="dB-wrap">
         <div class="dB-head">
-          <h2 id="b-how-title">Filled in like a form, one quadro at a time</h2>
-          <p>For each invoice, the extension fills four boxes. Only the third needs a judgement, and that one is Jev’s.</p>
+          <h2 id="b-how-title">Preenchida como um formulário, um quadro de cada vez</h2>
+          <p>Para cada fatura, a extensão preenche quatro quadros. Só o terceiro exige um juízo, e esse é do Jev.</p>
         </div>
-        <ol class="dB-form" style="list-style:none;margin:0;padding:0">
-          <li class="dB-q"><div class="dB-q-bar"><span>Quadro 1</span><span>Read</span></div>
-            <div class="dB-field"><small>Emitente · IVA</small><span class="val">Metropolitano Lisboa EP</span><span class="num">6% · 2,26 € of 40,00 €</span></div>
-            <p>It opens the invoice with your own session and reads the VAT lines. e-Fatura keeps no item names, only amounts and rates.</p></li>
-          <li class="dB-q"><div class="dB-q-bar"><span>Quadro 2</span><span>Look up</span></div>
-            <div class="dB-field"><small>Atividade (CAE)</small><span class="val num">49310</span><span>Urban passenger transport</span></div>
-            <p>nif.pt says what the merchant does. New merchants queue, because the free key allows 10 lookups an hour.</p></li>
-          <li class="dB-q"><div class="dB-q-bar"><span>Quadro 3</span><span>Decide</span></div>
+        <ol class="dB-form">
+          <li class="dB-q"><div class="dB-q-bar"><span>Quadro 1</span><span>Ler</span></div>
+            <div class="dB-field"><small>Emitente · IVA</small><span class="val">Metropolitano Lisboa EP</span><span class="num">6% · 2,26 € de 40,00 €</span></div>
+            <p>Abre a fatura com a sua própria sessão e lê as linhas de IVA. O e-Fatura não guarda nomes de artigos, só valores e taxas.</p></li>
+          <li class="dB-q"><div class="dB-q-bar"><span>Quadro 2</span><span>Consultar</span></div>
+            <div class="dB-field"><small>Atividade (CAE)</small><span class="val num">49310</span><span>Transporte urbano de passageiros</span></div>
+            <p>O nif.pt diz o que o comerciante faz.</p></li>
+          <li class="dB-q"><div class="dB-q-bar"><span>Quadro 3</span><span>Decidir</span></div>
             <div class="dB-field"><small>Categoria</small><span class="dB-mini">Passe público · Jev 100%</span></div>
-            <p>Jev picks one of the 16 categories. Above 0.8 confidence it’s stamped. Below, it gets a pencil mark and is asked again with the merchant’s other invoices.</p></li>
-          <li class="dB-q"><div class="dB-q-bar"><span>Quadro 4</span><span>Count</span></div>
+            <p>O Jev escolhe uma das 16 categorias. Acima de 0,8 de confiança, a fatura é carimbada. Abaixo disso, fica marcada a âmbar, com a melhor opção e a segunda.</p></li>
+          <li class="dB-q"><div class="dB-q-bar"><span>Quadro 4</span><span>Contar</span></div>
             <div class="dB-field"><small>Dedução</small><span class="eur num">+ 2,26 €</span></div>
-            <p>Each stamped invoice adds to a running euro total, using the 2025 IRS rates and caps.</p></li>
+            <p>Cada fatura carimbada soma a um total em euros, com as taxas e os limites do IRS de 2025.</p></li>
         </ol>
         <div class="dB-typed">
-          <blockquote>“A meal or snack eaten on site at a café or restaurant: food at 13% VAT, often with a drink at 23%.”</blockquote>
-          <p>Jev writes no text of its own. Each category is offered to it as a full sentence like this one, and the sentence it picks is the reason printed under the invoice.</p>
+          <blockquote>“Refeição ou lanche consumido no local, em café ou restaurante: comida com IVA a 13%, muitas vezes com uma bebida a 23%.”</blockquote>
+          <p>O Jev não escreve texto próprio. Cada categoria é-lhe apresentada como uma frase completa como esta, e a frase que escolhe é a razão mostrada por baixo da fatura.</p>
         </div>
       </div>
     </section>
@@ -352,16 +389,16 @@ section{scroll-margin-top:16px}
     <section class="dB-sec" id="b-never" aria-labelledby="b-never-title">
       <div class="dB-wrap">
         <div class="dB-head">
-          <h2 id="b-never-title">Submeter is the one stamp it doesn’t own.</h2>
-          <p>It stamps what it’s sure of. Saving your categories stays a click you make.</p>
+          <h2 id="b-never-title">O Submeter é o único carimbo que a extensão não usa.</h2>
+          <p>Carimba o que tem como certo. Guardar as categorias continua a ser um clique seu.</p>
         </div>
         <div class="dB-never">
-          <div class="dB-slot" aria-hidden="true"><div class="dB-slot-mark">Submeter</div><p>Kept off the rack on purpose.</p></div>
+          <div class="dB-slot" aria-hidden="true"><div class="dB-slot-mark">Submeter</div><p>Fora do alcance, de propósito.</p></div>
           <ul class="dB-checks">
-            <li><svg class="tick" viewBox="0 0 26 22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12c3 2 5 5 6 7 4-8 9-13 14-16"/></svg><strong>Never answers “Todas”.</strong><span>When one merchant has several invoices, the portal asks whether to give them all the same sector. The extension answers “Apenas esta”, because each invoice is decided on its own.</span></li>
-            <li><svg class="tick" viewBox="0 0 26 22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12c3 2 5 5 6 7 4-8 9-13 14-16"/></svg><strong>Clicks only a button whose label matches.</strong><span>If the portal relabels a button, the extension leaves it alone.</span></li>
-            <li><svg class="tick" viewBox="0 0 26 22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12c3 2 5 5 6 7 4-8 9-13 14-16"/></svg><strong>Your pick wins.</strong><span>Invoices you’ve already set are skipped.</span></li>
-            <li><svg class="tick" viewBox="0 0 26 22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12c3 2 5 5 6 7 4-8 9-13 14-16"/></svg><strong>Sends only what it needs.</strong><span>The invoice’s fields go to Jev and the merchant’s NIF goes to nif.pt. Nothing else leaves your browser.</span></li>
+            <li><svg class="tick" viewBox="0 0 26 22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 12c3 2 5 5 6 7 4-8 9-13 14-16"/></svg><strong>Nunca responde “Todas”.</strong><span>Quando um comerciante tem várias faturas, o portal pergunta se deve dar o mesmo setor a todas. A extensão responde “Apenas esta”, porque cada fatura é decidida por si.</span></li>
+            <li><svg class="tick" viewBox="0 0 26 22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 12c3 2 5 5 6 7 4-8 9-13 14-16"/></svg><strong>Só carrega num botão cuja etiqueta coincide.</strong><span>Se o portal mudar o nome de um botão, a extensão não lhe toca.</span></li>
+            <li><svg class="tick" viewBox="0 0 26 22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 12c3 2 5 5 6 7 4-8 9-13 14-16"/></svg><strong>A sua escolha prevalece.</strong><span>As faturas que já classificou são ignoradas.</span></li>
+            <li><svg class="tick" viewBox="0 0 26 22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 12c3 2 5 5 6 7 4-8 9-13 14-16"/></svg><strong>Envia só o necessário.</strong><span>O NIF do comerciante, a repartição por taxas de IVA e a contagem de categorias seguem para o Jev. Não segue nenhum valor, o seu NIF nem identificadores de fatura. <a href="/privacidade.html">Ver a política de privacidade</a>.</span></li>
           </ul>
         </div>
       </div>
@@ -369,21 +406,21 @@ section{scroll-margin-top:16px}
 
     <section class="dB-sec" id="b-run" aria-labelledby="b-run-title">
       <div class="dB-wrap dB-run">
-        <figure class="dB-sheet" style="margin:0">
+        <figure class="dB-sheet">
           <div class="dB-yt" id="b-yt">
-            <img src="demo-thumb.webp" alt="50 invoices, one press: the extension panel showing 50 of 50 filled in and €248.18 ready to submit" loading="lazy" width="1280" height="720">
-            <button class="dB-play" id="b-play" type="button" aria-label="Play the 29-second demo"><span><i data-lucide="play" class="icon"></i>Play the demo 0:29</span></button>
+            <img src="/demo-thumb.webp" alt="50 faturas, um clique: o painel da extensão com 50 de 50 preenchidas e 248,18 € prontos a submeter" loading="lazy" decoding="async" width="1280" height="720">
+            <button class="dB-play" id="b-play" type="button" aria-label="Reproduzir a demonstração de 29 segundos"><span><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg>Reproduzir a demonstração 0:29</span></button>
           </div>
-          <figcaption><span>e-Fatura · pending invoices · 25 Sep 2026</span><a href="https://youtu.be/L8zJKhB3H3U" target="_blank" rel="noopener">Watch on YouTube</a></figcaption>
+          <figcaption><span>e-Fatura · faturas pendentes · 25 set 2026</span><a href="https://youtu.be/L8zJKhB3H3U" target="_blank" rel="noopener">Ver no YouTube (só carrega ao clicar)</a></figcaption>
         </figure>
         <div class="dB-log">
-          <h2 id="b-run-title">The demo: 50 pending invoices, sorted</h2>
+          <h2 id="b-run-title">A demonstração: 50 faturas pendentes, ordenadas</h2>
           <ol>
-            <li><time class="num">0:06</time><span>Sort pending invoices pressed on the real portal.</span></li>
-            <li><time class="num">0:09</time><span>50 of 50 filled in, none left for you.</span></li>
-            <li><time class="num">0:11</time><span>A merchant repeats and the portal asks about all its invoices. The answer is “Only this”.</span></li>
-            <li><time class="num">0:15</time><span>Each row shows Jev’s confidence and a Why? link.</span></li>
-            <li><time class="num">0:20</time><span><span class="eur num">€248.18</span>ready to submit. Save stays your click.</span></li>
+            <li><time class="num">0:06</time><span>Ordenação das faturas pendentes iniciada no portal real.</span></li>
+            <li><time class="num">0:09</time><span>50 de 50 preenchidas, nenhuma por tratar.</span></li>
+            <li><time class="num">0:11</time><span>Um comerciante repete-se e o portal pergunta por todas as suas faturas. A resposta é “Apenas esta”.</span></li>
+            <li><time class="num">0:15</time><span>Cada linha mostra a confiança do Jev e uma ligação “Porquê?”.</span></li>
+            <li><time class="num">0:20</time><span><span class="eur num">248,18 €</span> prontos a submeter. Guardar continua a ser um clique seu.</span></li>
           </ol>
         </div>
       </div>
@@ -391,67 +428,80 @@ section{scroll-margin-top:16px}
 
     <section class="dB-sec" id="b-limits" aria-labelledby="b-limits-title">
       <div class="dB-wrap dB-notes">
-        <h2 id="b-limits-title">Before your first pass</h2>
+        <h2 id="b-limits-title">Antes da primeira passagem</h2>
         <ol>
-          <li><b>50 invoices at a time.</b> The portal lists the 50 most recent pending invoices, so a bigger backlog takes a few passes.</li>
-          <li><b>New merchants queue.</b> The free nif.pt key allows 10 lookups an hour. Their invoices keep the pencil mark until the lookup lands.</li>
-          <li><b>Books, arts and museums count €0.</b> Those categories are stamped, but their deduction rates aren’t confirmed, so the total leaves them out.</li>
-          <li><b>Later pages aren’t proven.</b> Whether Submeter saves picks on list pages you’re not viewing hasn’t been checked on the real portal.</li>
+          <li><b>50 faturas de cada vez.</b> O portal lista as 50 faturas pendentes mais recentes, por isso um atraso maior pede várias passagens.</li>
+          <li><b>As linhas âmbar pedem a sua decisão.</b> Quando o Jev não tem a certeza, ou o serviço não responde, a fatura não é carimbada. A categoria fica por sua conta.</li>
+          <li><b>Só você carrega em Submeter.</b> A extensão preenche as categorias. Guardar é consigo, depois de rever o total.</li>
+          <li><b>Livros, artes e museus contam 0 €.</b> Estas categorias são carimbadas, mas as taxas de dedução não estão confirmadas, por isso o total deixa-as de fora.</li>
+          <li><b>As páginas seguintes não estão comprovadas.</b> Não foi verificado no portal real se o Submeter guarda as escolhas de páginas que não está a ver.</li>
         </ol>
       </div>
     </section>
 
     <section class="dB-install" id="b-install" aria-labelledby="b-install-title">
       <div class="dB-wrap">
-        <h2 id="b-install-title">Get the developer preview</h2>
-        <p class="intro">It isn’t on the Chrome Web Store yet. Loading it by hand takes three steps, a Jev key and a free nif.pt key.</p>
-        <a class="dB-gh" href="https://github.com/clementiano9/efatura-rescue" target="_blank" rel="noopener"><i data-lucide="github" class="icon"></i>View the code on GitHub</a>
+        <div class="dB-ask-col">
+          <h2 id="b-install-title">Instale na Chrome Web Store</h2>
+          <p class="intro">Gratuita nesta época do IRS. Sem chaves nem contas: abra as faturas pendentes e carregue em Ordenar.</p>
+          <a class="dB-btn is-soon" data-store data-live="Instalar na Chrome Web Store" aria-disabled="true" tabindex="-1"><span class="lbl">Brevemente na Chrome Web Store</span></a>
+          <form class="dB-signup" data-soon-only method="post" action="BREVO_FORM_URL">
+            <h3>Avise-me quando chegar à loja</h3>
+            <label class="f" for="b-email">O seu email<input id="b-email" type="email" name="EMAIL" autocomplete="email" inputmode="email" placeholder="nome@exemplo.pt" required></label>
+            <label class="dB-consent"><input type="checkbox" name="OPT_IN" value="1" required><span>Aceito receber um email quando a extensão estiver na loja e um lembrete no início da época do IRS. Posso cancelar a qualquer momento. O email é tratado pela Brevo (UE), segundo a <a href="/privacidade.html">política de privacidade</a>. Vai receber um email para confirmar a subscrição.</span></label>
+            <input class="dB-hp" type="text" name="email_address_check" value="" tabindex="-1" autocomplete="off" aria-hidden="true">
+            <input type="hidden" name="locale" value="pt">
+            <input type="hidden" name="html_type" value="simple">
+            <button class="dB-btn" type="submit">Avisem-me</button>
+          </form>
+          <a class="dB-gh" href="https://github.com/clementiano9/efatura-rescue" target="_blank" rel="noopener"><svg class="icon" aria-hidden="true"><use href="#i-github"/></svg><span>Ver o código no GitHub</span></a>
+        </div>
         <ol class="dB-steps">
-          <li><div><strong>Add your keys</strong><span>A Jev key (through OpenRouter or TypeSafe) and a free <a href="https://www.nif.pt/api/">nif.pt</a> key, typed into the extension’s Settings page.</span></div></li>
-          <li><div><strong>Load it in Chrome</strong><span>Open <code>chrome://extensions</code>, turn on Developer mode, click Load unpacked and pick the <code>extension</code> folder from the <a href="https://github.com/clementiano9/efatura-rescue" target="_blank" rel="noopener">GitHub repo</a>.</span></div></li>
-          <li><div><strong>Open your pending invoices</strong><span>Go to “resolver pendências” on e-Fatura with page translation off, then press Sort pending invoices.</span></div></li>
+          <li><div><strong>Abra as faturas pendentes</strong><span>Entre no e-Fatura e vá a “resolver pendências”, com a tradução automática da página desligada.</span></div></li>
+          <li><div><strong>Carregue em Ordenar</strong><span>O Jev classifica cada fatura. As que tem como certas ficam carimbadas.</span></div></li>
+          <li><div><strong>Reveja as âmbar e carregue em Submeter</strong><span>Escolha a categoria das linhas âmbar, confira o total e submeta como sempre fez.</span></div></li>
         </ol>
       </div>
     </section>
   </main>
-  <div class="dB-foot"><div class="dB-wrap"><p>e-Fatura Rescue · decisions by Jev, TypeSafe AI’s classifier · Built in Lisbon, September 2026. Not affiliated with the Autoridade Tributária e Aduaneira.</p></div></div>
+  <footer class="dB-foot"><div class="dB-wrap"><p>e-Fatura Rescue · decisões do Jev, o classificador da TypeSafe AI · Feito em Lisboa, 2026. Não afiliado com a Autoridade Tributária e Aduaneira.</p><nav aria-label="Ligações"><a href="/privacidade.html">Privacidade</a><a href="https://github.com/clementiano9/efatura-rescue" target="_blank" rel="noopener">GitHub</a><a href="/en/" hreflang="en" lang="en">English</a></nav></div></footer>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/lucide@0.469.0/dist/umd/lucide.min.js"></script>
-<script>try { window.lucide && lucide.createIcons({attrs:{"stroke-width":1.75}}); } catch(e){}</script>
+<script src="/config.js" defer></script>
 <script>
 (function(){
-  const root = document.querySelector('.dB');
-  const stack = document.getElementById('b-stack');
-  for (let i = 0; i < 134; i++){ const d = document.createElement('i'); d.style.setProperty('--o', Math.round(Math.sin(i * 1.7) * 6 + 6)); if (i >= 84) d.className = 'now'; stack.appendChild(d); }
+  var T = {cur:function(v){return v.replace('.', ',') + ' €'},busy:"A carimbar…",again:"Ordenar outra vez",deciding:"O Jev está a decidir cada fatura.",sorted:"Ordenadas. Uma fatura ficou marcada para si.",all:"As seis estão carimbadas. Carregue em Submeter quando quiser.",ytTitle:"Demonstração do e-Fatura Rescue"};
+  var stack = document.getElementById('b-stack');
+  for (var i = 0; i < 134; i++){ var d = document.createElement('i'); d.style.setProperty('--o', Math.round(Math.sin(i * 1.7) * 6 + 6)); if (i >= 84) d.className = 'now'; stack.appendChild(d); }
 
-  const slips = [...document.querySelectorAll('#b-slips .dB-slip')];
-  const btn = document.getElementById('b-sort'), status = document.getElementById('b-status');
-  const eDone = document.getElementById('b-done'), eYou = document.getElementById('b-you'), eEur = document.getElementById('b-eur');
-  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let timers = [], done = 0, you = 0, eur = 0, ran = false;
-  const render = () => { eDone.textContent = done; eYou.textContent = you; eEur.textContent = '€' + eur.toFixed(2); };
+  var slips = [].slice.call(document.querySelectorAll('#b-slips .dB-slip'));
+  var btn = document.getElementById('b-sort'), status = document.getElementById('b-status');
+  var eDone = document.getElementById('b-done'), eYou = document.getElementById('b-you'), eEur = document.getElementById('b-eur');
+  var reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var timers = [], done = 0, you = 0, eur = 0;
+  var money = function(v){ return T.cur(v.toFixed(2)); };
+  var render = function(){ eDone.textContent = done; eYou.textContent = you; eEur.textContent = money(eur); };
   function stamp(s){ s.classList.add('stamped'); if (!reduce){ s.classList.remove('thud'); void s.offsetWidth; s.classList.add('thud'); } done++; eur += +s.dataset.d; }
-  function settle(i){ const s = slips[i]; if (s.dataset.final === 'ok') stamp(s); else { s.classList.add('asked'); you++; } render(); }
+  function settle(i){ var s = slips[i]; if (s.dataset.final === 'ok') stamp(s); else { s.classList.add('asked'); you++; } render(); }
   function run(){
     timers.forEach(clearTimeout); timers = []; done = you = eur = 0;
-    slips.forEach(s => s.classList.remove('stamped','asked','thud')); render();
-    btn.disabled = true; btn.textContent = 'Stamping…'; status.textContent = 'Jev is deciding each invoice.';
-    const fin = () => { btn.disabled = false; btn.textContent = 'Sort again'; status.textContent = 'Sorted. One invoice is marked for you.'; };
-    if (reduce){ slips.forEach((_, i) => settle(i)); fin(); return; }
-    slips.forEach((_, i) => timers.push(setTimeout(() => settle(i), 500 + i * 520)));
+    slips.forEach(function(s){ s.classList.remove('stamped','asked','thud'); }); render();
+    btn.disabled = true; btn.textContent = T.busy; status.textContent = T.deciding;
+    var fin = function(){ btn.disabled = false; btn.textContent = T.again; status.textContent = T.sorted; };
+    if (reduce){ slips.forEach(function(_, i){ settle(i); }); fin(); return; }
+    slips.forEach(function(_, i){ timers.push(setTimeout(function(){ settle(i); }, 500 + i * 520)); });
     timers.push(setTimeout(fin, 500 + slips.length * 520));
   }
   btn.addEventListener('click', run);
-  document.getElementById('b-use').addEventListener('click', () => {
-    const s = slips.find(x => x.dataset.final === 'ask');
+  document.getElementById('b-use').addEventListener('click', function(){
+    var s = slips.filter(function(x){ return x.dataset.final === 'ask'; })[0];
     if (!s.classList.contains('asked') || s.classList.contains('stamped')) return;
-    you--; stamp(s); render(); status.textContent = 'All six stamped. Press Submeter when you’re ready.';
+    you--; stamp(s); render(); status.textContent = T.all;
   });
-  document.getElementById('b-play').addEventListener('click', () => {
-    const f = document.createElement('iframe');
+  document.getElementById('b-play').addEventListener('click', function(){
+    var f = document.createElement('iframe');
     f.src = 'https://www.youtube-nocookie.com/embed/L8zJKhB3H3U?autoplay=1&rel=0';
-    f.title = 'e-Fatura Rescue demo';
+    f.title = T.ytTitle;
     f.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
     document.getElementById('b-yt').replaceChildren(f);
   });

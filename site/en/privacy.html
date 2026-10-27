@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy policy · e-Fatura Rescue</title>
+<meta name="description" content="What data the e-Fatura Rescue extension sends, where it goes, how long it is kept and how to use your rights.">
+<link rel="alternate" hreflang="pt-PT" href="../privacidade.html">
+<style>
+:root{--bg:#FFFFFF;--ink:#26317A;--muted:#4E5690;--rule:rgba(38,49,122,.22);--soft:#F6ECEE;--todo:#FFF1B8;--todo-ink:#5A4500}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:46rem;margin:0 auto;padding:32px 16px 64px}
+header nav{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;font-size:.95rem;margin-bottom:24px}
+a{color:var(--ink)}
+h1{font-size:2rem;line-height:1.2;margin:0 0 8px}
+h2{font-size:1.25rem;margin:40px 0 8px;padding-top:16px;border-top:1px solid var(--rule)}
+.meta{color:var(--muted);margin:0 0 24px}
+.summary{background:var(--soft);padding:16px 20px;border-radius:6px}
+.summary ul{margin:0;padding-left:20px}
+table{width:100%;border-collapse:collapse;font-size:.95rem;margin:12px 0}
+th,td{text-align:left;vertical-align:top;padding:8px;border-bottom:1px solid var(--rule)}
+th{font-weight:600}
+.scroll{overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.9em;background:var(--soft);padding:1px 4px;border-radius:3px}
+mark.todo{display:block;background:var(--todo);color:var(--todo-ink);padding:6px 10px;margin:8px 0;border-left:4px solid var(--todo-ink);font-size:.9rem}
+ol.chain li{margin-bottom:8px}
+footer{margin-top:48px;padding-top:16px;border-top:1px solid var(--rule);color:var(--muted);font-size:.9rem}
+</style>
+</head>
+<body>
+<main>
+<header>
+<nav><a href="../">← e-Fatura Rescue</a><a href="../privacidade.html" hreflang="pt-PT" lang="pt-PT">Português</a></nav>
+<h1>Privacy policy</h1>
+<p class="meta">e-Fatura Rescue (Chrome extension and its support server) · Last updated: 27 October 2026</p>
+<p>The Portuguese version is the main version. This English version is a translation.</p>
+</header>
+
+<section class="summary" aria-label="Summary">
+<ul>
+<li>Your invoices stay in your browser. We do not send amounts, dates, invoice numbers, your name or your NIF.</li>
+<li>For each invoice, we send only the merchant's NIF, the share of each VAT rate, an exempt flag and counts of categories already chosen.</li>
+<li>There are no accounts. We keep nothing that tells us who you are.</li>
+<li>We do not sell data. We do not show ads.</li>
+<li>We are not affiliated with the Autoridade Tributária.</li>
+</ul>
+</section>
+
+<h2 id="controller">1. Who is responsible</h2>
+<p>The data controller is <strong>{{RESPONSIBLE_NAME}}</strong>.</p>
+<p>Contact for privacy questions: <a href="mailto:{{CONTACT_EMAIL}}">{{CONTACT_EMAIL}}</a>.</p>
+
+<h2 id="what-it-does">2. What the extension does</h2>
+<p>The extension works on the "resolver pendências" page of the Portal das Finanças (e-Fatura). It reads each pending invoice. It picks one of the 16 IRS deduction categories. When it is confident enough, it presses that category's button. When it is not, it marks the row amber and leaves the choice to you. The extension never presses "Submeter". You always submit.</p>
+
+<h2 id="in-browser">3. What stays in your browser</h2>
+<p>To do its job, the extension reads, on your computer, the invoice data that the portal shows you: merchant, date, amounts and VAT lines. It uses the portal session you already opened. It does not read or keep your password.</p>
+<p>This data does not leave your browser. The amounts are used only to show an estimate of your deduction on your screen.</p>
+<p>The extension keeps these items in Chrome's local storage (<code>chrome.storage</code>): your settings, the install ID, the day's counts before they are sent and, in advanced mode, your own keys. When you remove the extension, Chrome deletes them.</p>
+<mark class="todo">TODO-VERIFY: check the final extension for the exact list of what is kept in <code>chrome.storage</code> (for example, whether a local cache of answers and merchants is still kept).</mark>
+
+<h2 id="what-leaves">4. What leaves your browser</h2>
+<p>For each pending invoice, the extension sends only these fields to our server (the "proxy"):</p>
+<div class="scroll">
+<table>
+<thead><tr><th>Field</th><th>What it is</th></tr></thead>
+<tbody>
+<tr><td>Merchant NIF</td><td>The tax number of whoever issued the invoice (shop, restaurant, clinic). Never your NIF.</td></tr>
+<tr><td>VAT-rate shares</td><td>The share of the taxable base at each VAT rate, rounded to two decimals. Example: 70% at 23% and 30% at 13%. No euro amounts.</td></tr>
+<tr><td>Exempt flag</td><td>Yes or no: is any line of the invoice exempt from VAT.</td></tr>
+<tr><td>Counts of categories already chosen</td><td>How many invoices from the same merchant were already put in each category during this run. Example: "2 in Restauração". At most 50 per category.</td></tr>
+<tr><td>Install ID</td><td>A random number made when you install the extension. It is not linked to your name or your NIF. It is used only for the daily cap (see section 8).</td></tr>
+</tbody>
+</table>
+</div>
+<p>The request also has a format version number. The server refuses any other field.</p>
+<p><strong>We do not send:</strong> amounts, dates, invoice numbers, item descriptions, the merchant's name as printed on the invoice, your name, your NIF, your cookies or your portal session.</p>
+<p>As with any internet connection, the server sees your computer's IP address during the request. Our code does not keep the IP address.</p>
+
+<h2 id="sole-traders">5. NIFs of sole traders</h2>
+<p>Some merchants are individual people: for example, a doctor, a tutor or a hairdresser who trades as a sole trader (empresário em nome individual). The NIF of these people is personal data. So are their registered name and activity. We treat this data as personal data.</p>
+<p>We use this data only to classify invoices. We get it from the NIF on the invoice and from the public lookup service nif.pt. If you are a sole trader and want us to delete your record from our cache, write to <a href="mailto:{{CONTACT_EMAIL}}">{{CONTACT_EMAIL}}</a> with your NIF.</p>
+<p>An invoice from a health professional can show that you went to an appointment. That is why we keep no request that is linked to you or to your install ID.</p>
+
+<h2 id="where">6. Where the data goes</h2>
+<ol class="chain">
+<li><strong>The extension, in your Chrome.</strong> It sends the fields in section 4.</li>
+<li><strong>Our server (proxy)</strong>, hosted by Fly.io, Inc. (a US company), in a data centre in Paris, France (EU). It receives the fields in section 4. It adds the merchant's public details: registered name, activity codes (CAE) and activity description.</li>
+<li><strong>The proxy's database</strong>, at Supabase, Inc. (a US company), in Postgres in an EU region. It keeps only what section 7 lists.
+<mark class="todo">TODO-VERIFY: the exact region of the Supabase project (for example, Frankfurt or Ireland).</mark></li>
+<li><strong>OpenRouter, Inc. (US).</strong> The proxy sends it the classification request: the merchant details, the VAT-rate shares, the exempt flag and the category counts. It does not receive the install ID or your IP address.</li>
+<li><strong>TypeSafe AI, the provider of the Jev model</strong>, through OpenRouter. It receives the same request and answers with a category and a confidence.
+<mark class="todo">TODO-VERIFY: the country where TypeSafe AI processes requests, and its retention policy.</mark></li>
+<li><strong>nif.pt</strong> (a Portuguese NIF lookup service). The proxy sends only the merchant's NIF, once per merchant. nif.pt receives nothing about you.</li>
+</ol>
+<p>At OpenRouter, we turned off the setting that lets providers use requests to train models. We also did not turn on logging of request content.</p>
+<mark class="todo">TODO-VERIFY: the owner must confirm in the OpenRouter dashboard that (1) training on requests is off and (2) input/output logging is off, before publishing.</mark>
+
+<h2 id="retention">7. What we keep and for how long</h2>
+<div class="scroll">
+<table>
+<thead><tr><th>What</th><th>Content</th><th>How long</th></tr></thead>
+<tbody>
+<tr><td>Merchant cache</td><td>Per merchant NIF: registered name, CAE and activity description, from nif.pt. Shared by all users.</td><td>12 months after last use, then deleted. <mark class="todo">TODO-VERIFY: recommended period of 12 months; confirm against the final proxy.</mark></td></tr>
+<tr><td>nif.pt lookup queue</td><td>Merchant NIFs that still need a lookup.</td><td>Until the lookup is done.</td></tr>
+<tr><td>Jev answer cache</td><td>A fingerprint (SHA-256 hash) of the request and the answer: category and probabilities. It does not keep the request or the install ID. All users with the same merchant and the same VAT mix share one entry.</td><td>12 months after it is made, then deleted. <mark class="todo">TODO-VERIFY: recommended period of 12 months (one IRS season); confirm against the final proxy.</mark></td></tr>
+<tr><td>Daily cap counters</td><td>A code made from the install ID (see section 8) and the day's number of requests.</td><td>Deleted at the end of each day (00:00 UTC).</td></tr>
+<tr><td>Anonymous daily totals</td><td>The day's sums across all users (see section 9).</td><td>While the project runs. They hold no personal data.</td></tr>
+<tr><td>Daily cost and switches</td><td>The day's number of calls and total cost; switches to turn the service off.</td><td>While the project runs. They hold no personal data.</td></tr>
+</tbody>
+</table>
+</div>
+<p>No table holds the install ID, the content of requests or IP addresses. Our code writes no request logs.</p>
+
+<h2 id="install-id">8. The install ID</h2>
+<p>Each install has a random number. It limits each install to about 300 invoices a day. This protects the service from abuse and from costs with no limit.</p>
+<p>The proxy never keeps this number in its original form. It makes a code with HMAC-SHA256 and a random secret that changes every day at 00:00 UTC. At the end of the day, we delete the secret and the counters. So counters from different days cannot be linked to each other, or to you.</p>
+<p>If you remove the extension, the number is gone from your computer.</p>
+
+<h2 id="totals">9. Anonymous daily totals</h2>
+<p>Once a day, the extension sends the day's counts: runs started, rows shown, rows filled in, rows you answered, rows you corrected, second passes and clicks on "Submeter". This message has no install ID and no other identifier. The server only adds these numbers to the day's totals.</p>
+<p>We use these totals to learn whether the extension works and whether it is right. You can turn this off in the extension's settings.</p>
+<mark class="todo">TODO-VERIFY: the exact name of the setting in the extension, and whether it is on or off by default.</mark>
+<p>Install and uninstall numbers come from the Chrome Web Store dashboard, not from the extension.</p>
+
+<h2 id="platform-logs">10. Provider logs</h2>
+<p>Our code keeps no request logs. But hosting providers can keep their own technical logs. For example, Fly.io can record IP addresses and request times on its network, and OpenRouter records billing data for requests (for example, time and number of tokens). These logs follow those providers' policies.</p>
+<mark class="todo">TODO-VERIFY: log retention periods at Fly.io, Supabase and OpenRouter on the plan in use.</mark>
+
+<h2 id="own-key">11. Advanced mode: your own key</h2>
+<p>In the advanced settings, you can enter your own OpenRouter (or TypeSafe) key and nif.pt key. Then the extension talks directly to those services and does not use our server. Those services see your IP address and apply the terms of your account. Chrome asks you to allow those addresses only when you turn this mode on.</p>
+<mark class="todo">TODO-VERIFY: confirm that own-key mode sends the same reduced fields and uses optional permissions.</mark>
+
+<h2 id="email">12. Email list</h2>
+<p>On the home page, you can leave your email address to hear when the extension is ready for the season. We keep only the address. We first send a confirmation email. You join the list only if you confirm (double opt-in).</p>
+<p>We use the address only for news about e-Fatura Rescue. Each email has a link to leave the list. You can also ask for removal by email. We delete the address when you leave the list or when the project ends.</p>
+<p>The email service is {{EMAIL_PROVIDER}}.</p>
+<mark class="todo">TODO-VERIFY: the email provider, its location and the double opt-in flow, as built on the final home page.</mark>
+
+<h2 id="legal-basis">13. Legal basis</h2>
+<p><strong>Proxy, merchant cache and daily cap:</strong> legitimate interest (GDPR article 6(1)(f)). The interest is to give you the service you ask for when you press the sort button, and to protect the service from abuse. We weighed this against your rights: we send the minimum data, we make no accounts, we keep nothing that identifies you and we use the data for nothing else. For sole traders, the data comes from public records and is used only to classify invoices.</p>
+<p><strong>Daily totals:</strong> legitimate interest in knowing whether the extension works. You can turn them off at any time.</p>
+<p><strong>Email list:</strong> your consent (GDPR article 6(1)(a)). You can withdraw it at any time.</p>
+<mark class="todo">TODO-VERIFY: legal basis to be reviewed by the owner (ideally with a lawyer), including the daily totals and the processing of sole traders' NIFs.</mark>
+
+<h2 id="transfers">14. Transfers outside the EU</h2>
+<p>OpenRouter is in the US. Fly.io and Supabase are US companies, but our data stays in EU data centres. For these transfers, we rely on the safeguards in the GDPR: the provider's certification under the EU-US Data Privacy Framework, or standard contractual clauses approved by the European Commission.</p>
+<mark class="todo">TODO-VERIFY: which safeguard applies to each provider (OpenRouter, TypeSafe AI, Fly.io, Supabase), and whether their data processing agreements are accepted.</mark>
+
+<h2 id="rights">15. Your rights</h2>
+<p>You have the right to ask for access to, correction, deletion or restriction of your data, and to object to processing based on legitimate interest. You also have the right to data portability, where it applies.</p>
+<p>To use a right, write to <a href="mailto:{{CONTACT_EMAIL}}">{{CONTACT_EMAIL}}</a>. We answer within one month.</p>
+<p>Note: because we keep nothing linked to you, we usually cannot find data about you on the proxy (GDPR article 11). We can find your address on the email list, and a sole trader's record by NIF.</p>
+<p>To stop all processing, remove the extension. To stop only the daily totals, turn them off in the settings.</p>
+<p>You can complain to the Portuguese data protection authority, the Comissão Nacional de Proteção de Dados (CNPD), at <a href="https://www.cnpd.pt">www.cnpd.pt</a>.</p>
+
+<h2 id="automated">16. Automated decisions</h2>
+<p>The extension picks categories automatically and presses buttons on the page. But it submits nothing. You check the rows and press "Submeter". No decision with a legal effect on you is made without you.</p>
+
+<h2 id="we-do-not">17. What we do not do</h2>
+<ul>
+<li>We do not sell or rent data.</li>
+<li>We do not use data for ads or to assess credit.</li>
+<li>We do not use data to train models.</li>
+<li>We make no accounts or profiles.</li>
+<li>We load no remote code. The server sends only answers and switches (yes/no and one message).</li>
+</ul>
+
+<h2 id="at">18. Not affiliated with the Autoridade Tributária</h2>
+<p>e-Fatura Rescue is an independent project. It is not affiliated with, or approved by, the Autoridade Tributária e Aduaneira (AT) or the Portal das Finanças.</p>
+
+<h2 id="changes">19. Changes to this policy</h2>
+<p>If we change what we send or keep, we update this page and the date at the top. If the change is important, we tell you in the extension before it takes effect.</p>
+
+<footer>
+<p>Last updated: 27 October 2026. <a href="../privacidade.html" hreflang="pt-PT" lang="pt-PT">Ler em português</a>.</p>
+</footer>
+</main>
+</body>
+</html>
