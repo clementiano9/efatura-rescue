@@ -75,7 +75,7 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-  A["Invoice: merchant, VAT lines, total"] --> B["Add merchant activity<br/>(nif.pt CAE + description)"]
+  A["Invoice: merchant NIF,<br/>VAT-rate mix as proportions"] --> B["Add merchant activity<br/>(nif.pt CAE + description)"]
   B --> C["Jev picks 1 of 16 categories<br/>each option is a full sentence"]
   C --> D{"Confidence > 0.8?"}
   D -- yes --> E["Green: button pressed"]
@@ -96,9 +96,65 @@ flowchart TD
 - **Fails closed:** a button is clicked only if its label matches the expected category.
 - **The user's own pick always wins.** A row the user already set is skipped.
 - **Clicks run one at a time** so each same-sector pop-up is answered "Só esta" (`#oneBtn`). It never presses "Todas" (`#allBtn`), and a pop-up the user opens is left for the user.
-- **No invoice data leaves the browser** except the fields sent to Jev, and the merchant NIF sent to nif.pt.
+- **No invoice data leaves the browser** except `buildPayload`'s output: the merchant NIF, the VAT-rate mix as proportions, an exempt flag and category counts (see the contract below).
 
 ## Limits
 - The portal lists only the 50 most recent pending invoices, so a larger backlog takes several passes.
 - nif.pt's free key allows 10 lookups an hour. New merchants queue, and their amber rows are re-decided when the lookup arrives.
 - Books, arts and museums (C13–C15) add €0 to the total until their deduction rates are confirmed.
+
+## Proxy API contract (v1, not built yet)
+
+The key proxy sits between the extension and OpenRouter (Jev) and nif.pt, so users need no keys. It runs on Fly.io (region `cdg`, a `*.fly.dev` address) and stores its state in Supabase Postgres (EU region). It holds the OpenRouter and nif.pt keys. It keeps no request logs, has no accounts, and accepts requests only from the extension's `chrome-extension://<id>` origin.
+
+**Header** on `/v1/decide` only: `X-Install-Id`, a random UUID made at install time. The proxy uses it only for the per-install cap and never stores it in raw form.
+
+### `POST /v1/decide`
+Request (built by `buildPayload` in `lib/logic.js`; checked by `checkPayload`). Max 1 KB.
+```json
+{ "v": 1, "nif": "596030827", "vatShares": { "23": 1 }, "exempt": false, "history": { "C11": 1 } }
+```
+| Field | Rule |
+|---|---|
+| `v` | `1` |
+| `nif` | The merchant's NIF, 9 digits. Never the taxpayer's NIF. |
+| `vatShares` | VAT rate (`"0"` = exempt) → share of the taxable base, 2 decimals, sums to 1. `null` when the VAT lines couldn't be read. |
+| `exempt` | `true` if any line is VAT-exempt. |
+| `history` | Category code → count of this merchant's invoices already settled in this run (1–50). `{}` on a first ask. |
+
+Any other field, at any level, gets `400 bad_request`. No amounts, dates, invoice IDs, names or the taxpayer's NIF are accepted.
+
+The proxy adds the merchant context from its nif.pt cache (`{ name, caes, activity }`), builds the Jev request with `jevRequest(payload, merchant, ALL_CODES)`, and returns:
+```json
+{ "code": "C11", "confidence": 0.93, "probabilities": { "C11": 0.93, "C99": 0.05 }, "caeKnown": true, "cached": false, "flags": { … } }
+```
+- **New merchant:** the proxy queues the nif.pt lookup (within nif.pt's limits) and answers at once without CAE, with `caeKnown: false` and `retryAfter` (seconds). The client re-asks amber rows after that time.
+- **Gate:** the client applies the 0.8 confidence gate (`readAnswer`), as today.
+
+### `GET /v1/flags`
+`{ "decide": true, "autofill": true, "message": null }`. Booleans plus one optional message (`{ "pt": "…", "en": "…" }`), never selectors or code. `autofill: false` means the client clicks nothing and every row goes amber; `decide: false` means the proxy makes no Jev calls. The same `flags` object is in every `/v1/decide` response and error body, so the client needs no extra call per run.
+
+### `POST /v1/events`
+Daily totals, sent once a day with no install ID and no other header that identifies the install:
+```json
+{ "v": 1, "day": "2026-10-26", "counts": { "runs_started": 1, "rows_shown": 50, "rows_filled": 49, "rows_answered": 1, "rows_corrected": 0, "second_pass": 0, "submit_clicks": 1 } }
+```
+Fixed keys, integers from 0 to 10,000; anything else gets `400`. The proxy only adds the counts to that day's totals. Installs and uninstalls come from the Web Store dashboard.
+
+### Errors
+Body: `{ "error": "<code>", "message": "…", "flags": { … } }`. Every error turns the row amber; the client never clicks after a failed call.
+| Status | `error` | When |
+|---|---|---|
+| 400 | `bad_request` | Unknown field, bad type, body too large |
+| 429 | `install_cap` | This install passed about 300 decisions today. `Retry-After` points to 00:00 UTC |
+| 429 | `global_cap` | The daily spend cap for all users is reached |
+| 503 | `upstream` | OpenRouter/Jev failed or timed out |
+| 503 | `disabled` | Off switch: `flags.decide` is `false` |
+
+### Caching and counters
+- **Jev answers** are cached by SHA-256 of the Jev request body, which is built only from the payload and the merchant context. The key has no install ID, so every user with the same merchant and VAT mix shares one entry. Cache hits cost nothing, but they still count toward the install cap.
+- **Install cap counters** are keyed by `HMAC-SHA256(installId, salt)`. The salt is random, changes at 00:00 UTC, and is deleted with the day's counters, so counters from different days can't be linked.
+- **nif.pt** is looked up once per merchant for all users and kept until the merchant's record changes.
+
+### Supabase tables this implies
+`merchants` (nif.pt cache by merchant NIF), `nif_queue` (pending lookups), `jev_cache` (request hash → answers), `install_usage` (day, HMAC, count; rows deleted after the day), `daily_salt`, `daily_spend` (day, calls, cost, for the global cap), `flags` (one row), `event_totals` (day, metric, count). No table holds an install ID, a request body or an IP address.

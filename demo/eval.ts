@@ -13,8 +13,8 @@ if (withHistory) {
     if (row.r.action !== "ask") continue;
     const history = results
       .filter((o) => o !== row && o.inv.nif === row.inv.nif && o.r.action === "auto")
-      .map((o) => ({ code: o.r.code, total: o.inv.total, vat: o.inv.vat }));
-    if (history.length) row.r = { ...(await decide({ ...row.inv, history }, mode)), withHistory: true };
+      .map((o) => o.r.code);
+    if (history.length) row.r = { ...(await decide(row.inv, mode, history)), withHistory: true };
   }
 }
 

@@ -1,4 +1,4 @@
-import { ALL_CODES, jevRequest, readAnswer } from "./lib/logic.js";
+import { ALL_CODES, checkPayload, guardAnswer, jevRequest, readAnswer } from "./lib/logic.js";
 
 // Keys: the options page (chrome.storage) wins; config.local.json is the dev fallback written by sync-keys.ts.
 async function getKeys() {
@@ -49,7 +49,7 @@ async function processNifQueue() {
     if (data.result !== "success") throw new Error(data.message ?? "nif.pt error");
     const rec = data.records?.[nif];
     const cae = rec?.cae;
-    const entry = { caes: (Array.isArray(cae) ? cae : cae ? [cae] : []).map(String), activity: rec?.activity ?? "", fetchedAt: now };
+    const entry = { name: rec?.title ?? "", caes: (Array.isArray(cae) ? cae : cae ? [cae] : []).map(String), activity: rec?.activity ?? "", fetchedAt: now };
     await chrome.storage.local.set({ [`nif:${nif}`]: entry, nifQueue: nifQueue.slice(1) });
     console.log("✅ nif.pt", nif, entry.caes);
     broadcast({ type: "nif-updated", nif });
@@ -91,13 +91,14 @@ async function askJev(body) {
   return { ...entry, cached: false };
 }
 
-async function decide(inv, fromFixture) {
-  const nif = await cachedNif(inv.nif, fromFixture);
-  if (!nif) enqueueNif(inv.nif);
-  const input = { ...inv, caes: nif?.caes ?? [], activity: nif?.activity ?? "" };
+async function decide(payload, fromFixture) {
+  const problem = checkPayload(payload);
+  if (problem) return { ok: false, error: `Bad request: ${problem}` };
+  const nif = await cachedNif(payload.nif, fromFixture);
+  if (!nif) enqueueNif(payload.nif);
   try {
-    const { answers, ms, cached } = await askJev(jevRequest(input, ALL_CODES));
-    return { ok: true, ...readAnswer(answers), ms, cached, caeKnown: Boolean(nif) };
+    const { answers, ms, cached } = await askJev(jevRequest(payload, nif ?? {}, ALL_CODES));
+    return { ok: true, ...guardAnswer(readAnswer(answers), payload, nif ?? {}), ms, cached, caeKnown: Boolean(nif) };
   } catch (e) {
     return { ok: false, error: e.message };
   }
@@ -105,7 +106,7 @@ async function decide(inv, fromFixture) {
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (msg.type === "decide") {
-    decide(msg.invoice, sender.tab?.url?.startsWith("http://localhost:")).then(reply);
+    decide(msg.payload, sender.tab?.url?.startsWith("http://localhost:")).then(reply);
     return true;
   }
   if (msg.type === "status") {

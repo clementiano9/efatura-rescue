@@ -78,7 +78,7 @@
     paintRow(id);
     e.inv.lines ??= await fetchLines(e.inv);
     e.historyCount = history.length;
-    const d = await chrome.runtime.sendMessage({ type: "decide", invoice: { ...e.inv, history } });
+    const d = await chrome.runtime.sendMessage({ type: "decide", payload: L.buildPayload(e.inv, history) });
     e.decision = d;
     if (!d.ok) { e.status = "error"; e.note = d.error; }
     else if (e.status !== "user") { e.code = d.code; e.status = d.action === "auto" ? "apply" : "ask"; }
@@ -152,7 +152,7 @@
   function settledHistory(e) {
     return [...entries.values()]
       .filter((o) => o !== e && o.inv.nif === e.inv.nif && (o.status === "applied" || o.status === "user"))
-      .map((o) => ({ code: o.code, total: o.inv.total, vat: o.inv.vat }));
+      .map((o) => o.code);
   }
 
   function scanRows() {

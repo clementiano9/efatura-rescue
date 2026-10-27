@@ -1,4 +1,4 @@
-import { ALL_CODES, allowedCategories, fromPortalLines, jevRequest, readAnswer } from "../extension/lib/logic.js";
+import { ALL_CODES, allowedCategories, buildPayload, fromPortalLines, guardAnswer, jevRequest, readAnswer } from "../extension/lib/logic.js";
 
 const DIR = import.meta.dir;
 const CACHE_PATH = `${DIR}/jev-cache.json`;
@@ -57,16 +57,19 @@ async function askJev(body: object) {
 
 // "full": the sample's complete CAE list filters the options (the mock demo).
 // "hint": only the main CAE + description, as nif.pt returns them, and every category offered (the extension).
-export async function decide(inv: any, mode: "full" | "hint" = "full") {
+// Jev sees only what the extension may send (buildPayload) plus the merchant context the proxy looks up.
+export async function decide(inv: any, mode: "full" | "hint" = "full", historyCodes: string[] = []) {
   const seed = seeds[inv.nif];
-  const input = mode === "full" ? { ...inv, caes: inv.fullCaes } : { ...inv, caes: seed?.caes ?? [], activity: seed?.activity };
+  const payload = buildPayload(inv, historyCodes);
+  const merchant = mode === "full" ? { caes: inv.fullCaes } : { name: seed?.name, caes: seed?.caes ?? [], activity: seed?.activity };
   const allowed = mode === "full" ? allowedCategories(inv.fullCaes) : ALL_CODES;
   const base = { id: inv.id, allowed };
   if (allowed.length === 1) return { ...base, source: "cae", code: allowed[0], confidence: 1, action: "auto" };
 
   try {
-    const { answers, ms, cached } = await askJev(jevRequest(input, allowed));
-    return { ...base, source: "jev", ms, cached, ...readAnswer(answers) };
+    const { answers, ms, cached } = await askJev(jevRequest(payload, merchant, allowed));
+    const answer = mode === "full" ? readAnswer(answers) : guardAnswer(readAnswer(answers), payload, merchant);
+    return { ...base, source: "jev", ms, cached, ...answer };
   } catch (e) {
     return { ...base, source: "none", error: (e as Error).message, action: "ask" };
   }
