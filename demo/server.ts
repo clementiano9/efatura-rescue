@@ -1,5 +1,5 @@
 import { decide, hasKey, loadInvoices } from "./jev.ts";
-import { detailPage, resolvePage } from "./fixture.ts";
+import { breakModeOf, detailPage, resolvePage } from "./fixture.ts";
 
 const DIR = import.meta.dir;
 const pending = (await loadInvoices()).filter((i: any) => i.status === "P");
@@ -24,7 +24,7 @@ const server = Bun.serve({
 
     if (pathname.startsWith("/fixture/resolverListaPendenciasAdquirente")) {
       const lengths = url.searchParams.get("lengths")?.split(",").map(Number);
-      return html(resolvePage(pending, lengths));
+      return html(resolvePage(pending, lengths, breakModeOf(url.searchParams.get("break"))));
     }
     if (pathname === "/fixture/detalheDocumentoAdquirente.action") {
       const inv = byId.get(url.searchParams.get("idDocumento") ?? "");

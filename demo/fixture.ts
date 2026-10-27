@@ -6,12 +6,16 @@ const BUTTON_ROWS = [["C05", "C11", "C06", "C07", "C08", "C99"], ["C01", "C02", 
 const ptEuro = (cents: number) => `${(cents / 100).toFixed(2).replace(".", ",")} €`;
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
 
-const buttons = () =>
+export type BreakMode = "labels" | "table" | "length";
+export const breakModeOf = (v: string | null | undefined): BreakMode | undefined => (v === "labels" || v === "table" || v === "length" ? v : undefined);
+
+const buttons = (brk?: BreakMode) =>
   BUTTON_ROWS.map((row) =>
-    row.map((c) => `<button type="button" class="btn showTooltip" data-original-title="${esc(CATEGORIES[c].title)}" value="${c}"><span class="iconListagem">${CATEGORIES[c].name}</span></button>`).join("\n"),
+    row.map((c) => `<button type="button" class="btn showTooltip" data-original-title="${esc(brk === "labels" ? `${CATEGORIES[c].title} (renamed)` : CATEGORIES[c].title)}" value="${c}"><span class="iconListagem">${CATEGORIES[c].name}</span></button>`).join("\n"),
   ).join('\n<p style="margin: 5px;"></p>\n');
 
-export function resolvePage(invoices: any[], lengths = [10, 20, 50]) {
+export function resolvePage(invoices: any[], lengths = [10, 20, 50], brk?: BreakMode) {
+  const tableId = brk === "table" ? "tabelaPendencias" : "listaPendencias";
   const rows = invoices
     .map(
       (inv, i) => `<tr class="${i % 2 ? "even" : "odd"}" id="documento_${inv.id}">
@@ -21,7 +25,7 @@ export function resolvePage(invoices: any[], lengths = [10, 20, 50]) {
 <td class="rightText nowrap_text ">${ptEuro(inv.vat)}</td>
 <td class="rightText nowrap_text">${ptEuro(inv.total)}</td>
 <td class="centerText"><div class="btn-group selecaoSector radioBtnSelectPendencia" data-toggle="buttons-radio">
-${buttons()}
+${buttons(brk)}
 </div></td></tr>`,
     )
     .join("\n");
@@ -34,12 +38,12 @@ ${buttons()}
   .mockbar { background: #fff3cd; border: 1px solid #e6d28a; padding: 6px 12px; margin-bottom: 12px; border-radius: 4px; }
   .selecaoSector .btn { font-size: 11px; padding: 2px 6px; margin: 1px; }
   .selecaoSector .btn.active { background: #1f5f4a; color: #fff; }
-  #listaPendencias { background: #fff; }
+  #${tableId} { background: #fff; }
 </style></head>
 <body>
 <div class="mockbar">Mock of e-Fatura's "resolver pendências" page, built from sample data. Not the real portal.</div>
 <h3>Faturas pendentes</h3>
-<table class="table table-striped table-bordered table-hover dataTable" id="listaPendencias">
+<table class="table table-striped table-bordered table-hover dataTable" id="${tableId}">
 <thead><tr role="row"><th>Emitente</th><th>N.º Fatura</th><th>Data Emissão</th><th>IVA</th><th>Valor Total</th><th>Atividade de Realização da Aquisição</th></tr></thead>
 <tbody aria-live="polite" aria-relevant="all">
 ${rows}
@@ -55,12 +59,13 @@ ${rows}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/datatables/1.9.4/jquery.dataTables.min.js"></script>
 <script>
   // Same library family and page size as the portal (DataTables 1.9, 10 rows, "Total: N").
-  const dt = window.jQuery && jQuery("#listaPendencias").dataTable({
+  const dt = window.jQuery && jQuery("#${tableId}").dataTable({
     iDisplayLength: ${lengths[0]},
+    bLengthChange: ${brk !== "length"},
     aLengthMenu: ${JSON.stringify(lengths)},
     oLanguage: { sInfo: "Total: _TOTAL_", sLengthMenu: "_MENU_ registos por página" },
   });
-  const allRows = () => (dt ? [...dt.fnGetNodes()] : [...document.querySelectorAll("#listaPendencias tbody tr")]);
+  const allRows = () => (dt ? [...dt.fnGetNodes()] : [...document.querySelectorAll("#${tableId} tbody tr")]);
   // One .active per row (Bootstrap 2 buttons-radio). Like the portal: picking a sector on a row whose NIF has other rows on the page asks "All" or "Only this".
   const nifOf = (tr) => tr.cells[0].textContent.split(" - ")[0].trim();
   const pick = (tr, code) => tr.querySelectorAll(".selecaoSector button").forEach((x) => x.classList.toggle("active", x.value === code));
@@ -72,7 +77,7 @@ ${rows}
       const b = e.target.closest("button");
       if (!b) return;
       pick(tr, b.value);
-      const others = [...document.querySelectorAll("#listaPendencias tbody tr")].filter((o) => o !== tr && nifOf(o) === nifOf(tr));
+      const others = [...document.querySelectorAll("#${tableId} tbody tr")].filter((o) => o !== tr && nifOf(o) === nifOf(tr));
       if (!others.length) return;
       pending = { others, code: b.value };
       document.getElementById("textConfirmModalPendencias").textContent = "Pretende atribuir o mesmo setor (" + b.dataset.originalTitle + ") às faturas da página com o NIF " + nifOf(tr) + "?";
