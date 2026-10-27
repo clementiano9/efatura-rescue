@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "e-Fatura Rescue",
+  "name": "__MSG_name__",
   "version": "0.1.0",
-  "description": "Sorts e-Fatura's pending invoices into IRS deduction categories with Jev. You press Submit.",
+  "description": "__MSG_description__",
+  "default_locale": "pt_PT",
   "permissions": ["storage", "alarms"],
   "host_permissions": ["https://efatura-rescue-proxy.fly.dev/*"],
   "optional_host_permissions": ["https://openrouter.ai/*", "https://api.typesafe.ai/*", "https://www.nif.pt/*"],
@@ -19,7 +20,7 @@
   ],
   "web_accessible_resources": [
     {
-      "resources": ["lib/logic.js", "lib/pagecheck.js", "lib/messages.js", "icons/mark-white.png"],
+      "resources": ["lib/logic.js", "lib/pagecheck.js", "lib/messages.js", "lib/i18n.js", "_locales/pt_PT/messages.json", "_locales/en/messages.json", "icons/mark-white.png"],
       "matches": ["https://faturas.portaldasfinancas.gov.pt/*"]
     }
   ],

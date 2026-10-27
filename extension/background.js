@@ -10,10 +10,6 @@ const WAIT_MAX_ATTEMPTS = 6;
 const RETRIES_PER_ALARM = 5;
 const BLOCKING = new Set(["install_cap", "global_cap", "disabled"]);
 
-try {
-  chrome.runtime.setUninstallURL(`${PROXY_URL}/v1/uninstall`);
-} catch {}
-
 const chains = {};
 const locked = (name, fn) => (chains[name] = (chains[name] ?? Promise.resolve()).then(fn, fn));
 

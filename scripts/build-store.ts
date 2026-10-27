@@ -18,6 +18,8 @@ export const ALLOWLIST: (string | RegExp)[] = [
   "lib/messages.js",
   "lib/pagecheck.js",
   "lib/byok.js",
+  "lib/i18n.js",
+  /^_locales\/(pt_PT|en)\/messages\.json$/,
   /^icons\/[\w-]+\.png$/,
 ];
 

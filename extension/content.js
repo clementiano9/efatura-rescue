@@ -3,8 +3,9 @@
 // clicks the category button when the answer is confident, and leaves Submeter to the user.
 (async () => {
   const lib = (name) => import(chrome.runtime.getURL(`lib/${name}.js`));
-  const [L, P, M] = await Promise.all([lib("logic"), lib("pagecheck"), lib("messages")]);
-  const lang = M.pickLang(chrome.i18n?.getUILanguage?.() ?? navigator.language);
+  const [L, P, M, I] = await Promise.all([lib("logic"), lib("pagecheck"), lib("messages"), lib("i18n")]);
+  const lang = await I.loadLang();
+  const t = I.t;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const send = (message) => chrome.runtime.sendMessage(message).catch(() => null);
   const entries = new Map(); // idDocumento → { inv, decision, status, code, note, autoFilled, autoCode, corrected }
@@ -17,11 +18,11 @@
   const table = await waitFor("#listaPendencias", 15_000);
   const check = table ? await waitForPage(10_000) : { ok: false, reason: "no_table" };
   const offMessage = !check.ok
-    ? M.msg("portalChanged", lang)
+    ? M.msg("portal_changed", lang)
     : !flags.autofill
-      ? M.flagMessage(flags, lang) ?? M.msg("portalChanged", lang)
+      ? M.flagMessage(flags, lang) ?? M.msg("portal_changed", lang)
       : !flags.decide
-        ? M.flagMessage(flags, lang) ?? M.msg("serviceOff", lang)
+        ? M.flagMessage(flags, lang) ?? M.msg("service_off", lang)
         : null;
   if (offMessage) {
     console.log("page check or flag: nothing automatic", check.reason ?? "flag");
@@ -233,7 +234,7 @@
   async function sort() {
     started = true;
     panel.go.disabled = true;
-    panel.go.textContent = "Sorting…";
+    panel.go.textContent = t("panel_sorting");
     paintPanel();
     send({ type: "event", name: "run_start", data: { pending: pendingTotal() } });
     showAllRows();
@@ -297,8 +298,8 @@
     const note = h("div", { className: "efr-note" });
     // The pressed button already names the category, so a filled-in row only shows the confidence; the reason opens on click.
     const reasonControls = (code, ...lead) => {
-      const reason = h("span", { className: "efr-reason", hidden: true }, L.CATEGORIES[code].reason);
-      const why = h("button", { type: "button", className: "efr-why", textContent: "why?" });
+      const reason = h("span", { className: "efr-reason", hidden: true }, t(`reason_${code}`));
+      const why = h("button", { type: "button", className: "efr-why", textContent: t("row_why") });
       why.setAttribute("aria-expanded", "false");
       why.addEventListener("click", () => {
         reason.hidden = !reason.hidden;
@@ -307,17 +308,17 @@
       note.append(h("span", { className: "efr-line" }, ...lead, why), reason);
     };
 
-    if (e.status === "deciding") { tr.classList.add("efr-busy"); note.append("Jev is deciding…"); }
+    if (e.status === "deciding") { tr.classList.add("efr-busy"); note.append(t("row_deciding")); }
     else if (e.status === "applied") {
       tr.classList.add("efr-auto");
-      reasonControls(e.code, `${e.accepted ? "Your choice · " : ""}Jev ${pct}% `);
-    } else if (e.status === "user") { tr.classList.add("efr-auto"); note.append("Your choice"); }
+      reasonControls(e.code, `${e.accepted ? `${t("row_your_choice")} · ` : ""}${t("row_jev", { pct })} `);
+    } else if (e.status === "user") { tr.classList.add("efr-auto"); note.append(t("row_your_choice")); }
     else if (e.status === "ask") {
       tr.classList.add("efr-ask");
       const [, second] = Object.entries(d.probabilities).filter(([c]) => Object.hasOwn(L.CATEGORIES, c)).sort((a, b) => b[1] - a[1]);
-      const alt = second ? `, or ${L.CATEGORIES[second[0]].name} ${Math.round(second[1] * 100)}%` : "";
-      note.append(h("b", {}, "Check your receipt."), ` Best guess ${name} ${pct}%${alt}.${d.caeKnown ? "" : ` ${M.msg("merchantPending", lang)}`} `);
-      const apply = h("button", { type: "button", className: "efr-apply" }, `Use ${name}`);
+      const alt = second ? t("row_runner_up", { name: L.CATEGORIES[second[0]].name, pct: Math.round(second[1] * 100) }) : "";
+      note.append(h("b", {}, t("row_check_receipt")), ` ${t("row_best_guess", { name, pct })}${alt}.${d.caeKnown ? "" : ` ${M.msg("merchant_pending", lang)}`} `);
+      const apply = h("button", { type: "button", className: "efr-apply" }, t("row_use", { name }));
       apply.addEventListener("click", () => { e.accepted = true; click(id, e.code); paintRow(id); paintPanel(); });
       reasonControls(e.code, apply, " ");
     } else if (e.status === "mismatch" || e.status === "error") { tr.classList.add("efr-ask"); note.append(e.note ?? ""); }
@@ -333,18 +334,18 @@
     const ready = L.deduction(done.map((e) => ({ inv: e.inv, code: e.code })));
     const waiting = L.deduction([...done, ...is("ask")].map((e) => ({ inv: e.inv, code: e.code }))) - ready;
     const total = pendingTotal();
-    panel.count.textContent = `${total} pending`;
+    panel.count.textContent = t("panel_pending", { n: total });
     const stat = (n, label) => h("div", {}, h("b", {}, String(n)), h("span", {}, label));
-    panel.stats.replaceChildren(stat(done.length, "filled in"), stat(asks.length, "need you"), stat(`${all.length}/${total}`, "seen"));
-    panel.money.replaceChildren(h("b", {}, `€${ready.toFixed(2)}`), h("span", {}, "ready to submit"), ...(waiting > 0 ? [h("small", {}, `€${waiting.toFixed(2)} more waiting on you`)] : []));
+    panel.stats.replaceChildren(stat(done.length, t("stat_filled")), stat(asks.length, t("stat_need_you")), stat(`${all.length}/${total}`, t("stat_seen")));
+    panel.money.replaceChildren(h("b", {}, I.money(ready)), h("span", {}, t("money_ready")), ...(waiting > 0 ? [h("small", {}, t("money_waiting", { amount: I.money(waiting) }))] : []));
     panel.results.hidden = !started;
     send({ type: "status" }).then((s) => {
       const bits = [];
-      if (s?.byok && !s.hasJevKey) bits.push(M.msg("byokMissing", lang));
-      if (s?.byok && !s.hasNifptKey) bits.push("No nif.pt key: merchants' activities stay unknown.");
-      if (s?.byok && s.queued) bits.push(`Looking up ${s.queued} merchant(s) on nif.pt (10 an hour).`);
-      if (!flags.autofill || flags.message) bits.push(M.flagMessage(flags, lang) ?? M.msg("portalChanged", lang));
-      if (total > all.length && started) bits.push("More pending invoices on the next list pages: open them and they'll be sorted too.");
+      if (s?.byok && !s.hasJevKey) bits.push(M.msg("byok_missing", lang));
+      if (s?.byok && !s.hasNifptKey) bits.push(t("nifpt_missing"));
+      if (s?.byok && s.queued) bits.push(t("nifpt_queued", { n: s.queued }));
+      if (!flags.autofill || flags.message) bits.push(M.flagMessage(flags, lang) ?? M.msg("portal_changed", lang));
+      if (total > all.length && started) bits.push(t("more_pages"));
       panel.status.textContent = bits.join(" ");
     });
   }
@@ -378,19 +379,21 @@
       .money { margin-top: 10px; } .money b { margin-right: 6px; font-size: 22px; color: var(--green); font-variant-numeric: tabular-nums; }
       .money small { display: block; font-size: 12px; color: var(--amber); }
       .status { margin: 8px 0 0; font-size: 12px; color: var(--amber); } .status:empty { display: none; }
+      .legal { margin: 10px 0 0; font-size: 10.5px; line-height: 1.3; color: var(--muted); }
       [hidden] { display: none !important; }
     </style>
-    <section class="p" aria-label="e-Fatura Rescue">
+    <section class="p" lang="${lang === "pt" ? "pt-PT" : "en"}" aria-label="e-Fatura Rescue">
       <header>
         <img class="mark" src="${chrome.runtime.getURL("icons/mark-white.png")}" alt="" width="21" height="22">
-        <div><strong>e-Fatura Rescue</strong><span>decisions by Jev</span></div>
-        <button class="icon settings" title="Settings" aria-label="Settings">${icon('<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>')}</button>
-        <button class="icon min" title="Collapse" aria-label="Collapse" aria-expanded="true">${icon('<path d="m6 9 6 6 6-6"/>')}</button>
+        <div><strong>e-Fatura Rescue</strong><span>${t("panel_byline")}</span></div>
+        <button class="icon settings" title="${t("panel_settings")}" aria-label="${t("panel_settings")}">${icon('<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>')}</button>
+        <button class="icon min" title="${t("panel_collapse")}" aria-label="${t("panel_collapse")}" aria-expanded="true">${icon('<path d="m6 9 6 6 6-6"/>')}</button>
       </header>
       <div class="body">
-        <div class="start"><span class="count"></span><button class="go">Sort pending invoices</button></div>
+        <div class="start"><span class="count"></span><button class="go">${t("panel_sort")}</button></div>
         <div class="results" hidden><div class="stats"></div><div class="money"></div></div>
         <p class="status"></p>
+        <p class="legal">${t("not_affiliated")}</p>
       </div>
     </section>`;
     document.body.append(host);
@@ -400,7 +403,7 @@
     $(".min").addEventListener("click", () => {
       const small = $(".p").classList.toggle("small");
       $(".min").setAttribute("aria-expanded", String(!small));
-      $(".min").title = small ? "Expand" : "Collapse";
+      $(".min").title = small ? t("panel_expand") : t("panel_collapse");
     });
     return { go: $(".go"), start: $(".start"), count: $(".count"), results: $(".results"), stats: $(".stats"), money: $(".money"), status: $(".status") };
   }
