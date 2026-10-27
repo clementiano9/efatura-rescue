@@ -2,30 +2,35 @@
 
 Runs on e-Fatura's "resolver pendências" page. It reads each pending invoice, fetches its VAT lines, asks Jev for the IRS category, and presses the category button when Jev's confidence is above 0.8. It never presses Submeter.
 
-## Set up (once)
-1. Put both keys in `demo/.env`:
-   ```
-   TYPESAFE_API_KEY=sk-or-...   # OpenRouter or TypeSafe key for Jev
-   NIFPT_API_KEY=...            # free key from nif.pt/api
-   ```
-2. `bun --env-file=demo/.env extension/sync-keys.ts` writes `extension/config.local.json` (git-ignored). You can also type the keys into the extension's Settings page instead.
-3. Open `chrome://extensions`, turn on Developer mode, click **Load unpacked**, and pick the `extension/` folder.
+## Load it
+- **Store build:** `manifest.json` only. It runs on the real portal and talks to the proxy at `PROXY_URL` (top of `background.js`). Users need no keys.
+- **Dev build (mock page + local proxy):** `manifest.dev.json` adds the `http://localhost:3210` mock page and `http://localhost:8790` as a host. It is a full manifest, not a patch, so it never reaches the store build. To load it, copy the folder, swap the manifest and point `PROXY_URL` at your local proxy:
+  ```sh
+  D=/tmp/efr-dev; rm -rf $D; cp -R extension $D
+  cp $D/manifest.dev.json $D/manifest.json
+  sed -i '' 's|https://efatura-rescue-proxy.fly.dev|http://localhost:8790|' $D/background.js
+  ```
+  Then **Load unpacked** on `$D` in `chrome://extensions`. Start the mock page with `cd demo && bun server.ts` and open http://localhost:3210/fixture/resolverListaPendenciasAdquirenteForm.action.
+- **Packaging for the store:** zip `extension/` without `manifest.dev.json`, `README.md`, `sync-keys.ts`, `config.local.json` and `lib/fixture-nifs.json` (the last three are dev leftovers nothing reads any more).
+- **Own keys (advanced):** Settings → Advanced → "Use my own keys". The browser then asks for openrouter.ai, api.typesafe.ai and www.nif.pt (`optional_host_permissions`); turning it off removes them. Without it, the extension never contacts those sites.
 
 ## Use
-- **Real portal:** open [resolver pendências](https://faturas.portaldasfinancas.gov.pt/resolverListaPendenciasAdquirenteForm.action) with page translation **off**, then press **Sort pending invoices** in the panel at the bottom right.
-- **Stage demo:** `cd demo && bun server.ts`, then open http://localhost:3210/fixture/resolverListaPendenciasAdquirenteForm.action. It's a mock of the same page built from the sample invoices.
-
-Green rows are filled in. Amber rows show Jev's best guess and runner-up with a **Use …** button. Check those, then press the portal's own **Submeter**.
+- Open [resolver pendências](https://faturas.portaldasfinancas.gov.pt/resolverListaPendenciasAdquirenteForm.action) with page translation **off**, then press **Sort pending invoices** in the panel at the bottom right.
+- Green rows are filled in. Amber rows show the best guess and runner-up with a **Use …** button. Check those, then press the portal's own **Submeter**.
+- If the page no longer looks as expected, or the proxy's flag says `autofill: false`, the panel shows "O portal mudou; está a caminho uma atualização." (English: "The portal changed; an update is on its way.") and nothing is filled in.
 
 ## How it works
 | Step | Where | What |
 |---|---|---|
 | Read | `content.js` | Each row `tr#documento_<id>`: NIF, name, number, date, VAT, total. It switches the list to 50 rows, and rows on later list pages are sorted when you open those pages. |
 | VAT lines | `content.js` | Fetches `detalheDocumentoAdquirente.action` with your session and reads the `dadosLinhasDocumento` array |
-| Merchant activity | `background.js` | nif.pt main CAE + business description, cached forever. The free limit is 10 an hour, so new merchants queue; an amber row is re-decided when its lookup arrives. |
-| Decide | `background.js` + `lib/logic.js` | One Jev choice over all 16 portal categories. Answers are cached by request, so repeat invoices (the same monthly pass) cost nothing. |
+| Page check | `content.js`, `lib/pagecheck.js` | On load: `#listaPendencias`, rows `tr#documento_<id>` with 6+ cells, all 16 category buttons with the expected `data-original-title`, and the length selector. Any miss turns the panel off. |
+| Merchant activity | proxy | The proxy looks up the merchant's CAE. While it is unknown the proxy answers `caeKnown: false`; `background.js` re-asks after `retryAfter` (`chrome.alarms`) and tells only the tabs that asked. |
+| Decide | `background.js` + `lib/proxy.js` | `POST /v1/decide` with only `buildPayload`'s output and the `X-Install-Id` header. The 0.8 gate and the amount guard run here. Any failure leaves the row amber and unclicked. |
+| Flags | `lib/proxy.js` | `GET /v1/flags` on page load (cached 5 min) and the `flags` in every reply: booleans and one message, never selectors or code. |
+| Counts | `background.js`, `lib/events.js` | Anonymous daily totals to `POST /v1/events` without the install ID. Opt-out in Settings. |
 | Re-ask | `content.js` | After the first pass, each amber row is asked again with the merchant's settled invoices on the page (category and totals) as evidence. Confident rows are never re-asked. |
-| Apply | `content.js` | Clicks `button[value=code]` only if the button's `data-original-title` matches the expected label. A button you pick yourself always wins. |
+| Apply | `content.js` | Clicks `button[value=code]` only if the code is one of the 16 categories and the button's `data-original-title` matches the expected label. A button you pick yourself always wins. |
 | Same-sector pop-up | `content.js` | When one merchant has several invoices on the page, the portal asks whether to give them all the same sector (`#modalPendencias`). The extension clicks one button at a time and answers **Só esta** (`#oneBtn`), because Jev decides each invoice separately. It never presses `#allBtn`, and a pop-up you trigger yourself is left for you. |
 
 ## Tested (2026-09-25, Chrome for Testing, on the mock page)

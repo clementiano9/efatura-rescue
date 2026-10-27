@@ -1,116 +1,233 @@
-import { ALL_CODES, checkPayload, guardAnswer, jevRequest, readAnswer } from "./lib/logic.js";
+import * as byok from "./lib/byok.js";
+import { applyEvent, completedDays, dailyBody, emptyState, isEmpty, pruneDays, utcDay } from "./lib/events.js";
+import { DEFAULT_FLAGS, RETRY_MIN, getFlags, postDecide, postEvents } from "./lib/proxy.js";
 
-// Keys: the options page (chrome.storage) wins; config.local.json is the dev fallback written by sync-keys.ts.
-async function getKeys() {
-  const { jevKey, nifptKey } = await chrome.storage.local.get(["jevKey", "nifptKey"]);
-  if (jevKey || nifptKey) return { jevKey, nifptKey };
-  try {
-    return await (await fetch(chrome.runtime.getURL("config.local.json"))).json();
-  } catch {
-    return {};
-  }
+const PROXY_URL = "https://efatura-rescue-proxy.fly.dev";
+
+const FLAGS_TTL_MS = 5 * 60_000;
+const WAIT_MAX_AGE_MS = 30 * 60_000;
+const WAIT_MAX_ATTEMPTS = 6;
+const RETRIES_PER_ALARM = 5;
+const BLOCKING = new Set(["install_cap", "global_cap", "disabled"]);
+
+try {
+  chrome.runtime.setUninstallURL(`${PROXY_URL}/v1/uninstall`);
+} catch {}
+
+const chains = {};
+const locked = (name, fn) => (chains[name] = (chains[name] ?? Promise.resolve()).then(fn, fn));
+
+// ---------- Anonymous install ID: sent only to /v1/decide, never with events ----------
+
+let installIdPromise;
+function installId() {
+  installIdPromise ??= (async () => {
+    const { installId: stored } = await chrome.storage.local.get("installId");
+    if (stored) return stored;
+    const fresh = crypto.randomUUID();
+    await chrome.storage.local.set({ installId: fresh });
+    return fresh;
+  })();
+  return installIdPromise;
 }
 
-const sha = async (s) =>
-  [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+chrome.runtime.onInstalled.addListener(async ({ reason }) => {
+  await installId();
+  if (reason === "install") await chrome.storage.local.set({ installedAt: utcDay() });
+  syncAlarms();
+});
 
-// ---------- nif.pt: main CAE + business description, cached forever, queued under the free limits ----------
+// ---------- Remote flags ----------
 
-const NIFPT = { perMinute: 1, perHour: 10 };
-let fixtureSeeds = null;
-
-async function cachedNif(nif, fromFixture) {
-  if (fromFixture) {
-    fixtureSeeds ??= await (await fetch(chrome.runtime.getURL("lib/fixture-nifs.json"))).json();
-    return fixtureSeeds[nif] ?? { caes: [], activity: "" };
-  }
-  return (await chrome.storage.local.get(`nif:${nif}`))[`nif:${nif}`] ?? null;
+async function loadFlags() {
+  const { flags } = await chrome.storage.local.get("flags");
+  return flags ?? DEFAULT_FLAGS;
 }
 
-async function enqueueNif(nif) {
-  const { nifQueue = [] } = await chrome.storage.local.get("nifQueue");
-  if (!nifQueue.includes(nif)) await chrome.storage.local.set({ nifQueue: [...nifQueue, nif] });
-  processNifQueue();
+const saveFlags = (flags) => chrome.storage.local.set({ flags, flagsAt: Date.now() });
+
+async function currentFlags(force = false) {
+  const { flags = DEFAULT_FLAGS, flagsAt = 0 } = await chrome.storage.local.get(["flags", "flagsAt"]);
+  if (!force && Date.now() - flagsAt < FLAGS_TTL_MS) return flags;
+  const res = await getFlags({ baseUrl: PROXY_URL, prevFlags: flags });
+  if (res.fetched) await saveFlags(res.flags);
+  return res.flags;
 }
 
-async function processNifQueue() {
-  const { nifQueue = [], nifCalls = [] } = await chrome.storage.local.get(["nifQueue", "nifCalls"]);
-  if (!nifQueue.length) return;
-  const now = Date.now();
-  const recent = nifCalls.filter((t) => now - t < 3600_000);
-  if (recent.some((t) => now - t < 60_000 / NIFPT.perMinute) || recent.length >= NIFPT.perHour) return;
+// ---------- Merchants without a known activity: re-ask later, then tell only the tabs that asked ----------
 
-  const { nifptKey } = await getKeys();
-  if (!nifptKey) return;
-  const nif = nifQueue[0];
-  await chrome.storage.local.set({ nifCalls: [...recent, now] });
-  try {
-    const data = await (await fetch(`https://www.nif.pt/?json=1&q=${nif}&key=${nifptKey}`)).json();
-    if (data.result !== "success") throw new Error(data.message ?? "nif.pt error");
-    const rec = data.records?.[nif];
-    const cae = rec?.cae;
-    const entry = { name: rec?.title ?? "", caes: (Array.isArray(cae) ? cae : cae ? [cae] : []).map(String), activity: rec?.activity ?? "", fetchedAt: now };
-    await chrome.storage.local.set({ [`nif:${nif}`]: entry, nifQueue: nifQueue.slice(1) });
-    console.log("✅ nif.pt", nif, entry.caes);
-    broadcast({ type: "nif-updated", nif });
-  } catch (e) {
-    console.log("🔍 nif.pt lookup failed, will retry", nif, e.message);
-  }
-}
+const loadWaiting = async () => (await chrome.storage.local.get("waiting")).waiting ?? {};
+const saveWaiting = (waiting) => chrome.storage.local.set({ waiting });
 
-chrome.alarms.create("nifQueue", { periodInMinutes: 1 });
-chrome.alarms.onAlarm.addListener((a) => a.name === "nifQueue" && processNifQueue());
-
-async function broadcast(msg) {
-  for (const tab of await chrome.tabs.query({})) chrome.tabs.sendMessage(tab.id, msg).catch(() => {});
-}
-
-// ---------- Jev ----------
-
-async function askJev(body) {
-  const key = `jev:${await sha(JSON.stringify(body))}`;
-  const hit = (await chrome.storage.local.get(key))[key];
-  if (hit) return { ...hit, cached: true };
-
-  const { jevKey } = await getKeys();
-  if (!jevKey) throw new Error("No Jev key. Add it on the extension's options page.");
-  const base = jevKey.startsWith("sk-or-") ? "https://openrouter.ai/api" : "https://api.typesafe.ai";
-  const t0 = performance.now();
-  const res = await fetch(`${base}/v1/systemone`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${jevKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify(body),
+function addWaiting(nif, tabId, payload, delaySeconds) {
+  return locked("waiting", async () => {
+    const waiting = await loadWaiting();
+    const now = Date.now();
+    const w = waiting[nif] ?? { since: now, attempts: 0, tabs: [], payload };
+    if (tabId != null && !w.tabs.includes(tabId)) w.tabs.push(tabId);
+    if (payload) {
+      w.payload ??= payload;
+      w.due = Math.min(w.due ?? Infinity, now + delaySeconds * 1000);
+    }
+    waiting[nif] = w;
+    await saveWaiting(waiting);
+    await scheduleRetry();
   });
-  if (res.status === 401) {
-    const where = base.includes("openrouter") ? "OpenRouter (openrouter.ai/settings/keys)" : "TypeSafe";
-    throw new Error(`Jev key rejected by ${where}: it is wrong, incomplete, deleted or disabled. Paste only the key itself in Settings.`);
-  }
-  if (!res.ok) throw new Error(`Jev ${res.status}: ${(await res.text()).slice(0, 200)}`);
-  const entry = { answers: (await res.json()).answers, ms: Math.round(performance.now() - t0) };
-  await chrome.storage.local.set({ [key]: entry });
-  return { ...entry, cached: false };
 }
 
-async function decide(payload, fromFixture) {
-  const problem = checkPayload(payload);
-  if (problem) return { ok: false, error: `Bad request: ${problem}` };
-  const nif = await cachedNif(payload.nif, fromFixture);
-  if (!nif) enqueueNif(payload.nif);
-  try {
-    const { answers, ms, cached } = await askJev(jevRequest(payload, nif ?? {}, ALL_CODES));
-    return { ok: true, ...guardAnswer(readAnswer(answers), payload, nif ?? {}), ms, cached, caeKnown: Boolean(nif) };
-  } catch (e) {
-    return { ok: false, error: e.message };
-  }
+function notifyMerchant(nif) {
+  return locked("waiting", async () => {
+    const waiting = await loadWaiting();
+    const w = waiting[nif];
+    if (!w) return;
+    delete waiting[nif];
+    await saveWaiting(waiting);
+    for (const tabId of w.tabs) chrome.tabs.sendMessage(tabId, { type: "nif-updated", nif }).catch(() => {});
+  });
 }
+
+async function scheduleRetry() {
+  const dues = Object.values(await loadWaiting()).map((w) => w.due).filter(Number.isFinite);
+  if (!dues.length) return chrome.alarms.clear("merchantRetry");
+  chrome.alarms.create("merchantRetry", { when: Math.max(Math.min(...dues), Date.now() + RETRY_MIN * 1000) });
+}
+
+async function retryWaiting() {
+  const flags = await loadFlags();
+  const now = Date.now();
+  const waiting = await locked("waiting", async () => {
+    const current = await loadWaiting();
+    for (const [nif, w] of Object.entries(current)) if (now - w.since > WAIT_MAX_AGE_MS || w.attempts >= WAIT_MAX_ATTEMPTS) delete current[nif];
+    await saveWaiting(current);
+    return current;
+  });
+
+  if (flags.decide && !(await byok.isEnabled())) {
+    const due = Object.entries(waiting).filter(([, w]) => w.payload && w.due <= now).slice(0, RETRIES_PER_ALARM);
+    for (const [nif, w] of due) {
+      const res = await postDecide({ baseUrl: PROXY_URL, installId: await installId(), payload: w.payload, prevFlags: flags });
+      await saveFlags(res.flags);
+      if (res.ok && res.caeKnown) {
+        await notifyMerchant(nif);
+        continue;
+      }
+      await locked("waiting", async () => {
+        const current = await loadWaiting();
+        if (!current[nif]) return;
+        current[nif].attempts += 1;
+        current[nif].due = Date.now() + (res.retryAfter ?? 60) * 1000;
+        await saveWaiting(current);
+      });
+      if (!res.ok && BLOCKING.has(res.reason)) break;
+    }
+  }
+  await scheduleRetry();
+}
+
+// ---------- Deciding ----------
+
+let blocked = null;
+
+async function decide(payload, tabId) {
+  if (blocked && Date.now() < blocked.until) return blocked.result;
+
+  const prevFlags = await loadFlags();
+  if (await byok.isEnabled()) {
+    const res = await byok.decideByok(payload);
+    if (res.ok && res.newMerchant) await addWaiting(payload.nif, tabId, null, 0);
+    if (res.ok && !res.newMerchant) await notifyIfWaiting(payload.nif);
+    return { ...res, flags: prevFlags };
+  }
+
+  const res = await postDecide({ baseUrl: PROXY_URL, installId: await installId(), payload, prevFlags });
+  await saveFlags(res.flags);
+  if (!res.ok && BLOCKING.has(res.reason)) {
+    blocked = { until: Date.now() + (res.retryAfter ?? 600) * 1000, result: res };
+  } else if (res.ok && !res.caeKnown) {
+    await addWaiting(payload.nif, tabId, payload, res.retryAfter ?? RETRY_MIN);
+  } else if (res.ok) {
+    await notifyIfWaiting(payload.nif);
+  }
+  return res;
+}
+
+async function notifyIfWaiting(nif) {
+  if ((await loadWaiting())[nif]) await notifyMerchant(nif);
+}
+
+// ---------- Anonymous daily totals ----------
+
+const eventsOn = async () => (await chrome.storage.local.get("sendEvents")).sendEvents !== false;
+
+function recordEvent(name, data) {
+  return locked("events", async () => {
+    if (!(await eventsOn())) return;
+    const { eventState } = await chrome.storage.local.get("eventState");
+    const next = pruneDays(applyEvent(eventState ?? emptyState(), name, data));
+    await chrome.storage.local.set({ eventState: next });
+  });
+}
+
+function flushEvents() {
+  return locked("events", async () => {
+    if (!(await eventsOn())) return chrome.storage.local.remove("eventState");
+    const { eventState } = await chrome.storage.local.get("eventState");
+    if (!eventState) return;
+    for (const day of completedDays(eventState)) {
+      const counts = eventState.days[day];
+      if (!isEmpty(counts)) {
+        const status = await postEvents({ baseUrl: PROXY_URL, body: dailyBody(day, counts) });
+        if (!(status >= 200 && status < 300) && status !== 400) break;
+      }
+      delete eventState.days[day];
+    }
+    await chrome.storage.local.set({ eventState });
+  });
+}
+
+// ---------- Alarms ----------
+
+async function ensureAlarm(name, options) {
+  if (!(await chrome.alarms.get(name))) chrome.alarms.create(name, options);
+}
+
+async function syncAlarms() {
+  await ensureAlarm("events", { delayInMinutes: 1, periodInMinutes: 60 });
+  if (await byok.isEnabled()) await ensureAlarm("nifQueue", { delayInMinutes: 1, periodInMinutes: 1 });
+  else chrome.alarms.clear("nifQueue");
+  await scheduleRetry();
+}
+
+chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name === "merchantRetry") retryWaiting();
+  else if (a.name === "events") flushEvents();
+  else if (a.name === "nifQueue") byok.processNifQueue(notifyMerchant);
+});
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && "byok" in changes) syncAlarms();
+});
+
+syncAlarms();
+
+// ---------- Messages from the portal page and the options page ----------
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
-  if (msg.type === "decide") {
-    decide(msg.payload, sender.tab?.url?.startsWith("http://localhost:")).then(reply);
+  if (sender.id !== chrome.runtime.id) return;
+  if (msg.type === "decide" && sender.tab) {
+    decide(msg.payload, sender.tab.id).then(reply);
+    return true;
+  }
+  if (msg.type === "flags") {
+    currentFlags().then((flags) => reply({ flags }));
+    return true;
+  }
+  if (msg.type === "event" && sender.tab) {
+    recordEvent(msg.name, msg.data ?? {}).then(() => reply({}));
     return true;
   }
   if (msg.type === "status") {
-    chrome.storage.local.get("nifQueue").then(({ nifQueue = [] }) => getKeys().then((k) => reply({ queued: nifQueue.length, hasJevKey: Boolean(k.jevKey), hasNifptKey: Boolean(k.nifptKey) })));
+    Promise.all([byok.isEnabled(), byok.status(), loadFlags()]).then(([enabled, k, flags]) => reply({ byok: enabled, ...k, flags }));
     return true;
   }
   if (msg.type === "open-options") chrome.runtime.openOptionsPage();

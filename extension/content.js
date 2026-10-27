@@ -1,25 +1,55 @@
-// Runs on e-Fatura's "resolver pendências" page (and the localhost mock of it).
-// Reads each pending row, fetches its VAT lines, asks the background worker for a Jev decision,
-// clicks the category button when Jev is confident, and leaves Submeter to the user.
+// Runs on e-Fatura's "resolver pendências" page (and a local mock of it in the dev build).
+// Checks the page still looks as expected, reads each pending row, fetches its VAT lines, asks the background worker for a decision,
+// clicks the category button when the answer is confident, and leaves Submeter to the user.
 (async () => {
-  const L = await import(chrome.runtime.getURL("lib/logic.js"));
-  const table = await waitFor("#listaPendencias");
-  const entries = new Map(); // idDocumento → { inv, decision, status, code, note }
+  const lib = (name) => import(chrome.runtime.getURL(`lib/${name}.js`));
+  const [L, P, M] = await Promise.all([lib("logic"), lib("pagecheck"), lib("messages")]);
+  const lang = M.pickLang(chrome.i18n?.getUILanguage?.() ?? navigator.language);
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const send = (message) => chrome.runtime.sendMessage(message).catch(() => null);
+  const entries = new Map(); // idDocumento → { inv, decision, status, code, note, autoFilled, autoCode, corrected }
   let started = false;
+  let flags = (await send({ type: "flags" }))?.flags ?? { decide: true, autofill: true, message: null };
 
   injectStyles();
   const panel = buildPanel();
 
-  function waitFor(sel) {
+  const table = await waitFor("#listaPendencias", 15_000);
+  const check = table ? await waitForPage(10_000) : { ok: false, reason: "no_table" };
+  const offMessage = !check.ok
+    ? M.msg("portalChanged", lang)
+    : !flags.autofill
+      ? M.flagMessage(flags, lang) ?? M.msg("portalChanged", lang)
+      : !flags.decide
+        ? M.flagMessage(flags, lang) ?? M.msg("serviceOff", lang)
+        : null;
+  if (offMessage) {
+    console.log("page check or flag: nothing automatic", check.reason ?? "flag");
+    panel.start.hidden = true;
+    panel.status.textContent = offMessage;
+    return;
+  }
+
+  function waitFor(sel, timeoutMs) {
     return new Promise((resolve) => {
+      const done = (value) => { obs.disconnect(); clearTimeout(timer); resolve(value); };
+      const obs = new MutationObserver(() => { const found = document.querySelector(sel); if (found) done(found); });
+      const timer = setTimeout(() => done(null), timeoutMs);
       const el = document.querySelector(sel);
-      if (el) return resolve(el);
-      const obs = new MutationObserver(() => {
-        const found = document.querySelector(sel);
-        if (found) { obs.disconnect(); resolve(found); }
-      });
+      if (el) return done(el);
       obs.observe(document.documentElement, { childList: true, subtree: true });
     });
+  }
+
+  // DataTables adds the length selector and rows after load, so keep looking until the page passes or time runs out.
+  async function waitForPage(timeoutMs) {
+    const deadline = Date.now() + timeoutMs;
+    let result = P.evaluatePage(P.snapshotPage(document), L.CATEGORIES);
+    while (Date.now() < deadline && !(result.ok && !result.empty)) {
+      await sleep(250);
+      result = P.evaluatePage(P.snapshotPage(document), L.CATEGORIES);
+    }
+    return result;
   }
 
   // ---------- Reading the page ----------
@@ -78,10 +108,12 @@
     paintRow(id);
     e.inv.lines ??= await fetchLines(e.inv);
     e.historyCount = history.length;
-    const d = await chrome.runtime.sendMessage({ type: "decide", payload: L.buildPayload(e.inv, history) });
+    const d = (await send({ type: "decide", payload: L.buildPayload(e.inv, history) })) ?? { ok: false, reason: "network" };
+    if (d.flags) flags = d.flags;
     e.decision = d;
-    if (!d.ok) { e.status = "error"; e.note = d.error; }
-    else if (e.status !== "user") { e.code = d.code; e.status = d.action === "auto" ? "apply" : "ask"; }
+    if (!d.ok) { e.status = "error"; e.note = M.errorMessage(d.reason, lang); }
+    else if (!Object.hasOwn(L.CATEGORIES, d.code)) { e.status = "error"; e.note = M.errorMessage("bad_response", lang); }
+    else if (e.status !== "user") { e.code = d.code; e.status = d.action === "auto" && flags.autofill ? "apply" : "ask"; }
     if (e.status === "apply") click(id, e.code);
     paintRow(id);
     paintPanel();
@@ -90,6 +122,7 @@
   // Fails closed: no click unless the button's label is the one this code should have.
   function click(id, code) {
     const e = entries.get(id);
+    if (!Object.hasOwn(L.CATEGORIES, code)) { e.status = "mismatch"; e.note = M.msg("mismatch", lang); return; }
     const tr = document.getElementById(`documento_${id}`);
     if (!tr) return; // on another list page; applied when it renders
     const active = tr.querySelector(".selecaoSector button.active");
@@ -97,19 +130,18 @@
     const btn = tr.querySelector(`.selecaoSector button[value="${code}"]`);
     if (!btn || btn.dataset.originalTitle?.trim() !== L.CATEGORIES[code]?.title) {
       e.status = "mismatch";
-      e.note = `Button for ${code} not found or relabelled; not clicked.`;
+      e.note = M.msg("mismatch", lang);
       return;
     }
     if (!active) queueClick(btn);
     e.status = "applied";
+    if (!e.accepted && !e.autoCode) Object.assign(e, { autoFilled: true, autoCode: code });
   }
 
   // Picking a sector for one invoice makes the portal ask whether to give the merchant's other invoices on the
   // page the same sector. Jev decides each invoice separately, so our clicks run one at a time and answer
   // "Only this". A modal the user triggers is left for the user.
   let clickChain = Promise.resolve();
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
   function queueClick(btn) {
     clickChain = clickChain.then(async () => {
       btn.click();
@@ -149,6 +181,24 @@
     if (again.length) await run(again.map((e) => e.inv.id), limit, true);
   }
 
+  async function runAndReport(ids) {
+    await run(ids);
+    reportRun();
+  }
+
+  let reported = { shown: 0, filled: 0, answered: 0 };
+  function reportRun() {
+    const all = [...entries.values()];
+    const now = { shown: all.length, filled: all.filter((e) => e.autoFilled).length, answered: all.filter((e) => e.decision?.ok && !e.autoFilled).length };
+    const data = Object.fromEntries(Object.keys(now).map((k) => [k, now[k] - reported[k]]));
+    reported = now;
+    if (Object.values(data).some(Boolean)) send({ type: "event", name: "run_end", data });
+  }
+
+  function pendingTotal() {
+    return Number(document.querySelector("#listaPendencias_info")?.textContent.match(/\d+/)?.[0] ?? entries.size);
+  }
+
   function settledHistory(e) {
     return [...entries.values()]
       .filter((o) => o !== e && o.inv.nif === e.inv.nif && (o.status === "applied" || o.status === "user"))
@@ -161,7 +211,10 @@
       const inv = readRow(tr);
       if (!inv) continue;
       if (!entries.has(inv.id)) { entries.set(inv.id, { inv, status: "new" }); fresh.push(inv.id); }
-      else if (entries.get(inv.id).status === "apply") click(inv.id, entries.get(inv.id).code);
+      else if (entries.get(inv.id).status === "apply") {
+        if (flags.autofill) click(inv.id, entries.get(inv.id).code);
+        else entries.get(inv.id).status = "ask";
+      }
       paintRow(inv.id);
     }
     return fresh;
@@ -182,32 +235,55 @@
     panel.go.disabled = true;
     panel.go.textContent = "Sorting…";
     paintPanel();
+    send({ type: "event", name: "run_start", data: { pending: pendingTotal() } });
     showAllRows();
-    await run(scanRows());
+    await runAndReport(scanRows());
     panel.start.hidden = true;
     paintPanel();
   }
 
   // Only row insertions (DataTables redraws); our own notes and clicks change cells, not the tbody's children.
-  new MutationObserver(() => started && run(scanRows())).observe(table.tBodies[0], { childList: true });
+  new MutationObserver(() => started && runAndReport(scanRows())).observe(table.tBodies[0], { childList: true });
 
   // A click the user makes themselves always wins over ours.
   table.addEventListener("click", (ev) => {
     const btn = ev.target.closest?.(".selecaoSector button");
     const id = btn?.closest("tr")?.id?.match(/^documento_(\d+)$/)?.[1];
     if (!ev.isTrusted || !id || !entries.has(id) || ev.target.closest(".efr-apply")) return;
-    Object.assign(entries.get(id), { status: "user", code: btn.value });
+    const e = entries.get(id);
+    Object.assign(e, { status: "user", code: btn.value });
+    if (e.autoFilled) e.corrected = btn.value !== e.autoCode;
     paintRow(id);
     paintPanel();
   }, true);
 
+  // Only listens; Submeter is always pressed by the user. The count of corrected rows is the accuracy measure.
+  document.addEventListener("click", (ev) => {
+    if (!started || !ev.isTrusted || !ev.target.closest?.("#guardarResolverListaPendenciasBtn")) return;
+    const filled = [...entries.values()].filter((e) => e.autoFilled);
+    const changed = filled.filter((e) => !e.correctedSent && (e.corrected || rowDiffers(e)));
+    changed.forEach((e) => (e.correctedSent = true));
+    send({ type: "event", name: "submit_after_run", data: { autofilled: filled.length, corrected: changed.length } });
+  }, true);
+
+  function rowDiffers(e) {
+    const tr = document.getElementById(`documento_${e.inv.id}`);
+    return Boolean(tr) && tr.querySelector(".selecaoSector button.active")?.value !== e.autoCode;
+  }
+
   chrome.runtime.onMessage.addListener((msg) => {
     if (msg.type !== "nif-updated") return;
     const redo = [...entries.values()].filter((e) => e.inv.nif === msg.nif && e.status === "ask").map((e) => e.inv.id);
-    run(redo);
+    runAndReport(redo);
   });
 
   // ---------- Drawing ----------
+
+  const h = (tag, attrs = {}, ...children) => {
+    const node = Object.assign(document.createElement(tag), attrs);
+    node.append(...children);
+    return node;
+  };
 
   function paintRow(id) {
     const e = entries.get(id);
@@ -218,31 +294,35 @@
     const d = e.decision;
     const name = e.code ? L.CATEGORIES[e.code]?.name : "";
     const pct = d?.ok ? Math.round(d.confidence * 100) : 0;
-    // The pressed button already names the category, so a filled-in row only shows Jev's confidence; the reason opens on click.
-    const why = (code) => `<button type="button" class="efr-why" aria-expanded="false">why?</button></span><span class="efr-reason" hidden>${L.CATEGORIES[code].reason}</span>`;
-    let html = "";
-    if (e.status === "deciding") { tr.classList.add("efr-busy"); html = "Jev is deciding…"; }
-    else if (e.status === "applied") { tr.classList.add("efr-auto"); html = `<span class="efr-line">${e.accepted ? "Your choice · " : ""}Jev ${pct}% ${why(e.code)}`; }
-    else if (e.status === "user") { tr.classList.add("efr-auto"); html = "Your choice"; }
+    const note = h("div", { className: "efr-note" });
+    // The pressed button already names the category, so a filled-in row only shows the confidence; the reason opens on click.
+    const reasonControls = (code, ...lead) => {
+      const reason = h("span", { className: "efr-reason", hidden: true }, L.CATEGORIES[code].reason);
+      const why = h("button", { type: "button", className: "efr-why", textContent: "why?" });
+      why.setAttribute("aria-expanded", "false");
+      why.addEventListener("click", () => {
+        reason.hidden = !reason.hidden;
+        why.setAttribute("aria-expanded", String(!reason.hidden));
+      });
+      note.append(h("span", { className: "efr-line" }, ...lead, why), reason);
+    };
+
+    if (e.status === "deciding") { tr.classList.add("efr-busy"); note.append("Jev is deciding…"); }
+    else if (e.status === "applied") {
+      tr.classList.add("efr-auto");
+      reasonControls(e.code, `${e.accepted ? "Your choice · " : ""}Jev ${pct}% `);
+    } else if (e.status === "user") { tr.classList.add("efr-auto"); note.append("Your choice"); }
     else if (e.status === "ask") {
       tr.classList.add("efr-ask");
-      const [, second] = Object.entries(d.probabilities).sort((a, b) => b[1] - a[1]);
+      const [, second] = Object.entries(d.probabilities).filter(([c]) => Object.hasOwn(L.CATEGORIES, c)).sort((a, b) => b[1] - a[1]);
       const alt = second ? `, or ${L.CATEGORIES[second[0]].name} ${Math.round(second[1] * 100)}%` : "";
-      const wait = d.caeKnown ? "" : " Merchant lookup pending; Jev will retry.";
-      html = `<b>Check your receipt.</b> Best guess ${name} ${pct}%${alt}.${wait}
-        <span class="efr-line"><button type="button" class="efr-apply">Use ${name}</button> ${why(e.code)}`;
-    } else if (e.status === "mismatch" || e.status === "error") { tr.classList.add("efr-ask"); html = e.note; }
-    if (!html) return;
-    const div = document.createElement("div");
-    div.className = "efr-note";
-    div.innerHTML = html;
-    div.querySelector(".efr-apply")?.addEventListener("click", () => { e.accepted = true; click(id, e.code); paintRow(id); paintPanel(); });
-    div.querySelector(".efr-why")?.addEventListener("click", (ev) => {
-      const reason = div.querySelector(".efr-reason");
-      reason.hidden = !reason.hidden;
-      ev.currentTarget.setAttribute("aria-expanded", String(!reason.hidden));
-    });
-    tr.cells[0].append(div);
+      note.append(h("b", {}, "Check your receipt."), ` Best guess ${name} ${pct}%${alt}.${d.caeKnown ? "" : ` ${M.msg("merchantPending", lang)}`} `);
+      const apply = h("button", { type: "button", className: "efr-apply" }, `Use ${name}`);
+      apply.addEventListener("click", () => { e.accepted = true; click(id, e.code); paintRow(id); paintPanel(); });
+      reasonControls(e.code, apply, " ");
+    } else if (e.status === "mismatch" || e.status === "error") { tr.classList.add("efr-ask"); note.append(e.note ?? ""); }
+    else return;
+    tr.cells[0].append(note);
   }
 
   function paintPanel() {
@@ -252,19 +332,18 @@
     const asks = is("ask", "mismatch", "error");
     const ready = L.deduction(done.map((e) => ({ inv: e.inv, code: e.code })));
     const waiting = L.deduction([...done, ...is("ask")].map((e) => ({ inv: e.inv, code: e.code }))) - ready;
-    const total = Number(document.querySelector("#listaPendencias_info")?.textContent.match(/\d+/)?.[0] ?? all.length);
+    const total = pendingTotal();
     panel.count.textContent = `${total} pending`;
-    panel.stats.innerHTML = `
-      <div><b>${done.length}</b><span>filled in</span></div>
-      <div><b>${asks.length}</b><span>need you</span></div>
-      <div><b>${all.length}/${total}</b><span>seen</span></div>`;
-    panel.money.innerHTML = `<b>€${ready.toFixed(2)}</b><span>ready to submit</span>${waiting > 0 ? `<small>€${waiting.toFixed(2)} more waiting on you</small>` : ""}`;
+    const stat = (n, label) => h("div", {}, h("b", {}, String(n)), h("span", {}, label));
+    panel.stats.replaceChildren(stat(done.length, "filled in"), stat(asks.length, "need you"), stat(`${all.length}/${total}`, "seen"));
+    panel.money.replaceChildren(h("b", {}, `€${ready.toFixed(2)}`), h("span", {}, "ready to submit"), ...(waiting > 0 ? [h("small", {}, `€${waiting.toFixed(2)} more waiting on you`)] : []));
     panel.results.hidden = !started;
-    chrome.runtime.sendMessage({ type: "status" }).then((s) => {
+    send({ type: "status" }).then((s) => {
       const bits = [];
-      if (!s.hasJevKey) bits.push("No Jev key: open Settings.");
-      if (!s.hasNifptKey) bits.push("No nif.pt key: merchants' activities stay unknown.");
-      if (s.queued) bits.push(`Looking up ${s.queued} merchant(s) on nif.pt (10 an hour).`);
+      if (s?.byok && !s.hasJevKey) bits.push(M.msg("byokMissing", lang));
+      if (s?.byok && !s.hasNifptKey) bits.push("No nif.pt key: merchants' activities stay unknown.");
+      if (s?.byok && s.queued) bits.push(`Looking up ${s.queued} merchant(s) on nif.pt (10 an hour).`);
+      if (!flags.autofill || flags.message) bits.push(M.flagMessage(flags, lang) ?? M.msg("portalChanged", lang));
       if (total > all.length && started) bits.push("More pending invoices on the next list pages: open them and they'll be sorted too.");
       panel.status.textContent = bits.join(" ");
     });

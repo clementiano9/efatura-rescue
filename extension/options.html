@@ -6,24 +6,49 @@
 <style>
   body { font: 14px/1.5 system-ui, sans-serif; color: #1d1f22; max-width: 520px; margin: 32px auto; padding: 0 16px; }
   label { display: block; margin-top: 16px; font-weight: 600; }
+  label.check { display: flex; gap: 8px; align-items: flex-start; font-weight: 600; }
+  label.check input { width: auto; margin-top: 4px; }
   small { display: block; color: #6b6f76; font-weight: 400; }
-  input { width: 100%; box-sizing: border-box; margin-top: 6px; padding: 8px; font: inherit; border: 1px solid #d9d5cc; border-radius: 6px; }
+  input[type="password"] { width: 100%; box-sizing: border-box; margin-top: 6px; padding: 8px; font: inherit; border: 1px solid #d9d5cc; border-radius: 6px; }
   button { margin-top: 20px; padding: 8px 16px; font: inherit; font-weight: 600; color: #fff; background: #1f5f4a; border: 0; border-radius: 6px; cursor: pointer; }
-  #saved { margin-left: 10px; color: #1f5f4a; }
+  details { margin-top: 28px; border-top: 1px solid #e3e0d8; padding-top: 12px; }
+  summary { cursor: pointer; color: #55635d; }
+  #saved, #keysSaved { margin-left: 10px; color: #1f5f4a; }
+  [hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <h2>e-Fatura Rescue</h2>
-<p>Keys are stored in this browser only and sent only to the service they belong to.</p>
-<label>Jev key
-  <small>An OpenRouter key (sk-or-…) or a TypeSafe key.</small>
-  <input id="jevKey" type="password" autocomplete="off">
+
+<label class="check">
+  <input id="sendEvents" type="checkbox" checked>
+  <span>Send anonymous usage counts
+    <small>Daily totals only, such as how many rows were sorted. No invoice data, no tax numbers, no install ID.</small>
+  </span>
 </label>
-<label>nif.pt key
-  <small>Free at nif.pt/api. Used to look up each merchant's activity (CAE), 10 lookups an hour.</small>
-  <input id="nifptKey" type="password" autocomplete="off">
-</label>
-<button id="save">Save</button><span id="saved"></span>
-<script src="options.js"></script>
+
+<details id="advanced">
+  <summary>Advanced</summary>
+  <label class="check">
+    <input id="byok" type="checkbox">
+    <span>Use my own keys
+      <small>Calls Jev (OpenRouter or TypeSafe) and nif.pt directly from this browser instead of the e-Fatura Rescue service. The browser asks for access to those sites when you turn this on.</small>
+    </span>
+  </label>
+  <div id="keys" hidden>
+    <p>Keys are stored in this browser only and sent only to the service they belong to.</p>
+    <label>Jev key
+      <small>An OpenRouter key (sk-or-…) or a TypeSafe key.</small>
+      <input id="jevKey" type="password" autocomplete="off">
+    </label>
+    <label>nif.pt key
+      <small>Free at nif.pt/api. Used to look up each merchant's activity (CAE), 10 lookups an hour.</small>
+      <input id="nifptKey" type="password" autocomplete="off">
+    </label>
+    <button id="save">Save keys</button><span id="keysSaved"></span>
+  </div>
+</details>
+<span id="saved" role="status"></span>
+<script type="module" src="options.js"></script>
 </body>
 </html>

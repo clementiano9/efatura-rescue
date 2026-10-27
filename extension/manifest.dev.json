@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "e-Fatura Rescue (dev)",
+  "version": "0.1.0",
+  "description": "Development build: also runs on the local mock page and talks to a local proxy. Never shipped.",
+  "permissions": ["storage", "alarms"],
+  "host_permissions": ["https://efatura-rescue-proxy.fly.dev/*", "http://localhost:8790/*"],
+  "optional_host_permissions": ["https://openrouter.ai/*", "https://api.typesafe.ai/*", "https://www.nif.pt/*"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://faturas.portaldasfinancas.gov.pt/resolverListaPendenciasAdquirenteForm.action*",
+        "https://faturas.portaldasfinancas.gov.pt/resolverListaPendenciasAdquirente.action*",
+        "http://localhost:3210/fixture/resolverListaPendenciasAdquirente*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["lib/logic.js", "lib/pagecheck.js", "lib/messages.js", "icons/mark-white.png"],
+      "matches": ["https://faturas.portaldasfinancas.gov.pt/*", "http://localhost:3210/*"]
+    }
+  ],
+  "options_page": "options.html",
+  "icons": { "16": "icons/icon-16.png", "32": "icons/icon-32.png", "48": "icons/icon-48.png", "128": "icons/icon-128.png" },
+  "action": { "default_title": "e-Fatura Rescue (dev)", "default_icon": { "16": "icons/icon-16.png", "32": "icons/icon-32.png" } }
+}
