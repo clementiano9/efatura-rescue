@@ -1,6 +1,6 @@
 import { SQL } from "bun";
 import { randomBytes } from "node:crypto";
-import { DEFAULT_FLAGS, cleanMessage, waitSeconds, type Flags, type JevAnswers, type Merchant, type NifLimits, type Storage } from "./storage.ts";
+import { DEFAULT_FLAGS, JEV_KEEP_DAYS, MERCHANT_KEEP_MONTHS, cleanMessage, waitSeconds, type Flags, type JevAnswers, type Merchant, type NifLimits, type Storage } from "./storage.ts";
 
 const asJson = (v: unknown) => (typeof v === "string" ? JSON.parse(v) : v);
 
@@ -130,6 +130,7 @@ export class PostgresStorage implements Storage {
     await this.sql`delete from install_usage where day < ${day}::date`;
     await this.sql`delete from daily_salt where day < ${day}::date`;
     await this.sql`delete from nif_calls where at < ${at}::timestamptz - interval '2 days'`;
-    await this.sql`delete from jev_cache where created_at < ${at}::timestamptz - interval '90 days'`;
+    await this.sql`delete from jev_cache where created_at < ${at}::timestamptz - make_interval(days => ${JEV_KEEP_DAYS}::int)`;
+    await this.sql`delete from merchants where fetched_at < ${at}::timestamptz - make_interval(months => ${MERCHANT_KEEP_MONTHS}::int)`;
   }
 }

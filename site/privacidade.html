@@ -102,9 +102,9 @@ footer{margin-top:48px;padding-top:16px;border-top:1px solid var(--rule);color:v
 <table>
 <thead><tr><th>O quê</th><th>Conteúdo</th><th>Durante quanto tempo</th></tr></thead>
 <tbody>
-<tr><td>Cache de comerciantes</td><td>Por NIF de comerciante: nome registado, CAE e descrição da atividade, da nif.pt. Partilhada por todos os utilizadores.</td><td>12 meses após a última utilização, depois apagada. <mark class="todo">TODO-VERIFY: prazo recomendado de 12 meses; confirmar com o proxy final.</mark></td></tr>
+<tr><td>Cache de comerciantes</td><td>Por NIF de comerciante: nome registado, CAE e descrição da atividade, da nif.pt. Partilhada por todos os utilizadores.</td><td>12 meses após a consulta à nif.pt, depois apagada.</td></tr>
 <tr><td>Fila de consultas à nif.pt</td><td>NIF de comerciantes ainda por consultar.</td><td>Até a consulta terminar.</td></tr>
-<tr><td>Cache de respostas do Jev</td><td>Uma impressão digital (hash SHA-256) do pedido e a resposta: categoria e probabilidades. Não guarda o pedido nem o ID de instalação. Todos os utilizadores com o mesmo comerciante e a mesma mistura de IVA partilham a mesma entrada.</td><td>12 meses após a criação, depois apagada. <mark class="todo">TODO-VERIFY: prazo recomendado de 12 meses (uma época de IRS); confirmar com o proxy final.</mark></td></tr>
+<tr><td>Cache de respostas do Jev</td><td>Uma impressão digital (hash SHA-256) do pedido e a resposta: categoria e probabilidades. Não guarda o pedido nem o ID de instalação. Todos os utilizadores com o mesmo comerciante e a mesma mistura de IVA partilham a mesma entrada.</td><td>90 dias após a criação, depois apagada.</td></tr>
 <tr><td>Contadores do limite diário</td><td>Um código derivado do ID de instalação (ver secção 8) e o número de pedidos do dia.</td><td>Apagados no fim de cada dia (00:00 UTC).</td></tr>
 <tr><td>Totais diários anónimos</td><td>Somas do dia de todos os utilizadores (ver secção 9).</td><td>Enquanto o projeto existir. Não contêm dados pessoais.</td></tr>
 <tr><td>Custos do dia e interruptores</td><td>Número de chamadas e custo total do dia; interruptores para desligar o serviço.</td><td>Enquanto o projeto existir. Não contêm dados pessoais.</td></tr>

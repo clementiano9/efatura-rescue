@@ -134,6 +134,22 @@ function storageContract(name: string, make: () => Promise<Storage>) {
       await s.cleanup("2026-10-27", T0);
       expect(await s.bumpInstall("2026-10-26", "old")).toBe(1);
     });
+
+    test("cleanup purges Jev answers after 90 days and merchants not refreshed in 12 months", async () => {
+      const s = await make();
+      const days = (n: number) => after(-n * 86_400);
+      const [oldHash, newHash] = ["b".repeat(64), "c".repeat(64)];
+      await s.putJev(oldHash, answers, days(91));
+      await s.putJev(newHash, answers, days(89));
+      const m = { name: "Gym SA", caes: ["93130"], activity: "Gym" };
+      await s.saveMerchant(NIF_1, m, days(370));
+      await s.saveMerchant(NIF_2, m, days(360));
+      await s.cleanup("2026-10-27", T0);
+      expect(await s.getJev(oldHash, days(400))).toBeNull();
+      expect(await s.getJev(newHash, days(400))).toEqual(answers);
+      expect(await s.getMerchant(NIF_1)).toBeNull();
+      expect(await s.getMerchant(NIF_2)).toEqual(m);
+    });
   });
 }
 

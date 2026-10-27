@@ -102,9 +102,9 @@ footer{margin-top:48px;padding-top:16px;border-top:1px solid var(--rule);color:v
 <table>
 <thead><tr><th>What</th><th>Content</th><th>How long</th></tr></thead>
 <tbody>
-<tr><td>Merchant cache</td><td>Per merchant NIF: registered name, CAE and activity description, from nif.pt. Shared by all users.</td><td>12 months after last use, then deleted. <mark class="todo">TODO-VERIFY: recommended period of 12 months; confirm against the final proxy.</mark></td></tr>
+<tr><td>Merchant cache</td><td>Per merchant NIF: registered name, CAE and activity description, from nif.pt. Shared by all users.</td><td>12 months after the nif.pt lookup, then deleted.</td></tr>
 <tr><td>nif.pt lookup queue</td><td>Merchant NIFs that still need a lookup.</td><td>Until the lookup is done.</td></tr>
-<tr><td>Jev answer cache</td><td>A fingerprint (SHA-256 hash) of the request and the answer: category and probabilities. It does not keep the request or the install ID. All users with the same merchant and the same VAT mix share one entry.</td><td>12 months after it is made, then deleted. <mark class="todo">TODO-VERIFY: recommended period of 12 months (one IRS season); confirm against the final proxy.</mark></td></tr>
+<tr><td>Jev answer cache</td><td>A fingerprint (SHA-256 hash) of the request and the answer: category and probabilities. It does not keep the request or the install ID. All users with the same merchant and the same VAT mix share one entry.</td><td>90 days after it is made, then deleted.</td></tr>
 <tr><td>Daily cap counters</td><td>A code made from the install ID (see section 8) and the day's number of requests.</td><td>Deleted at the end of each day (00:00 UTC).</td></tr>
 <tr><td>Anonymous daily totals</td><td>The day's sums across all users (see section 9).</td><td>While the project runs. They hold no personal data.</td></tr>
 <tr><td>Daily cost and switches</td><td>The day's number of calls and total cost; switches to turn the service off.</td><td>While the project runs. They hold no personal data.</td></tr>

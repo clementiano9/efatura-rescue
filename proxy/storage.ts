@@ -30,6 +30,10 @@ export interface Storage {
 
 export const DEFAULT_FLAGS: Flags = { decide: true, autofill: true, message: null };
 
+// Retention stated on the privacy pages (site/privacidade.html, site/en/privacy.html): keep these in step.
+export const JEV_KEEP_DAYS = 90;
+export const MERCHANT_KEEP_MONTHS = 12;
+
 export const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
 export function cleanMessage(raw: unknown): Flags["message"] {

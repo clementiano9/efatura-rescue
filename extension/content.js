@@ -159,9 +159,7 @@
     let m = sameSectorModal();
     if (!m) { await sleep(60); m = sameSectorModal(); }
     if (!m) return;
-    // #oneBtn is "Só esta" on the real portal; otherwise accept the footer's only non-"All" button.
-    const others = [...m.querySelectorAll(".modal-footer button, .modal-footer a.btn")].filter((b) => b.id !== "allBtn");
-    const onlyThis = m.querySelector("#oneBtn") ?? (others.length === 1 ? others[0] : null);
+    const onlyThis = m.querySelector("#oneBtn");
     if (!onlyThis) {
       console.log("🔍 same-sector modal has an unexpected layout; leaving it for the user");
       return;

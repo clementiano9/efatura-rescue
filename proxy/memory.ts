@@ -1,11 +1,12 @@
 import { randomBytes } from "node:crypto";
-import { DEFAULT_FLAGS, waitSeconds, type Flags, type JevAnswers, type Merchant, type NifLimits, type Storage } from "./storage.ts";
+import { DEFAULT_FLAGS, JEV_KEEP_DAYS, MERCHANT_KEEP_MONTHS, waitSeconds, type Flags, type JevAnswers, type Merchant, type NifLimits, type Storage } from "./storage.ts";
 
 type Job = { nif: string; enqueuedAt: number; attempts: number; nextAttemptAt: number };
 
 export class MemoryStorage implements Storage {
   flags: Flags = { ...DEFAULT_FLAGS };
   merchants = new Map<string, Merchant>();
+  merchantAt = new Map<string, number>();
   queue = new Map<string, Job>();
   nifCalls: number[] = [];
   jev = new Map<string, { answers: JevAnswers; at: number }>();
@@ -22,8 +23,9 @@ export class MemoryStorage implements Storage {
     return this.merchants.get(nif) ?? null;
   }
 
-  async saveMerchant(nif: string, merchant: Merchant) {
+  async saveMerchant(nif: string, merchant: Merchant, at: Date) {
     this.merchants.set(nif, merchant);
+    this.merchantAt.set(nif, at.getTime());
     this.queue.delete(nif);
   }
 
@@ -105,5 +107,15 @@ export class MemoryStorage implements Storage {
     for (const k of this.installs.keys()) if (k.split("|")[0] < day) this.installs.delete(k);
     for (const d of this.salts.keys()) if (d < day) this.salts.delete(d);
     this.nifCalls = this.nifCalls.filter((t) => t > at.getTime() - 86_400_000);
+    const jevFloor = at.getTime() - JEV_KEEP_DAYS * 86_400_000;
+    for (const [hash, hit] of this.jev) if (hit.at < jevFloor) this.jev.delete(hash);
+    const merchantFloor = new Date(at);
+    merchantFloor.setUTCMonth(merchantFloor.getUTCMonth() - MERCHANT_KEEP_MONTHS);
+    for (const [nif, t] of this.merchantAt) {
+      if (t < merchantFloor.getTime()) {
+        this.merchants.delete(nif);
+        this.merchantAt.delete(nif);
+      }
+    }
   }
 }
