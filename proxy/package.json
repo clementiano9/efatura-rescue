@@ -1,0 +1,17 @@
+{
+  "name": "efatura-rescue-proxy",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "bun server.ts",
+    "migrate": "bun migrate.ts",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.5.12",
+    "@electric-sql/pglite-socket": "^0.2.15",
+    "@types/bun": "^1.4.4",
+    "typescript": "^7.0.2"
+  }
+}

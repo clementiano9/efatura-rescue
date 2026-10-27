@@ -1,0 +1,52 @@
+export type Flags = { decide: boolean; autofill: boolean; message: { pt: string; en: string } | null };
+export type Merchant = { name: string; caes: string[]; activity: string };
+export type NifLimits = { gapSeconds: number; perHour: number; perDay: number };
+export type JevAnswers = { category: { choice: string; probabilities: Record<string, number>; confidence: number } };
+
+export interface Storage {
+  getFlags(): Promise<Flags>;
+
+  getMerchant(nif: string): Promise<Merchant | null>;
+  saveMerchant(nif: string, merchant: Merchant, at: Date): Promise<void>;
+
+  // False when the queue is full and the NIF is not already in it.
+  enqueueNif(nif: string, at: Date, maxQueue: number): Promise<boolean>;
+  queuePosition(nif: string): Promise<number | null>;
+  nextNifJob(at: Date): Promise<string | null>;
+  failNifJob(nif: string, at: Date, retryAt: Date, maxAttempts: number): Promise<void>;
+  reserveNifSlot(at: Date, limits: NifLimits): Promise<boolean>;
+  nifWaitSeconds(at: Date, limits: NifLimits): Promise<number>;
+
+  getJev(hash: string, notBefore: Date): Promise<JevAnswers | null>;
+  putJev(hash: string, answers: JevAnswers, at: Date): Promise<void>;
+
+  dailySalt(day: string): Promise<string>;
+  bumpInstall(day: string, key: string): Promise<number>;
+  reserveSpend(day: string, costEur: number, capEur: number): Promise<boolean>;
+
+  addEvents(day: string, counts: Record<string, number>): Promise<void>;
+  cleanup(day: string, at: Date): Promise<void>;
+}
+
+export const DEFAULT_FLAGS: Flags = { decide: true, autofill: true, message: null };
+
+export const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+export function cleanMessage(raw: unknown): Flags["message"] {
+  if (!raw || typeof raw !== "object") return null;
+  const { pt, en } = raw as Record<string, unknown>;
+  if (typeof pt !== "string" || typeof en !== "string") return null;
+  return { pt: pt.slice(0, 280), en: en.slice(0, 280) };
+}
+
+// Seconds from `now` until a nif.pt call is allowed, given the timestamps (ms) of earlier calls in the last 24 hours.
+export function waitSeconds(callTimes: number[], now: number, limits: NifLimits): number {
+  const sorted = [...callTimes].sort((a, b) => a - b);
+  let free = now;
+  if (sorted.length) free = Math.max(free, sorted[sorted.length - 1] + limits.gapSeconds * 1000);
+  for (const [windowMs, max] of [[3_600_000, limits.perHour], [86_400_000, limits.perDay]] as const) {
+    const inWindow = sorted.filter((t) => t > now - windowMs);
+    if (inWindow.length >= max) free = Math.max(free, inWindow[inWindow.length - max] + windowMs);
+  }
+  return Math.max(0, Math.ceil((free - now) / 1000));
+}

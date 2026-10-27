@@ -1,0 +1,8 @@
+*
+!extension/lib/logic.js
+!proxy
+proxy/node_modules
+proxy/*.test.ts
+proxy/testkit.ts
+proxy/bun.lock
+proxy/README.md
