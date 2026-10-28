@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_FLAGS, RETRY_MAX, RETRY_MIN, getFlags, interpretDecision, normalizeFlags, postDecide } from "../extension/lib/proxy.js";
+import { DEFAULT_FLAGS, RETRY_MAX, RETRY_MIN, getChallenge, getFlags, interpretDecision, normalizeFlags, passRetryDelayMs, postDecide, postRegister, registerInstall } from "../extension/lib/proxy.js";
 import { errorMessage, flagMessage } from "../extension/lib/messages.js";
 
 const payload = { v: 1, nif: "500000001", vatShares: { "23": 1 }, exempt: false, history: {} };
@@ -109,8 +109,78 @@ describe("network client", () => {
   });
 
   test("every failure reason has a plain message in both languages", () => {
-    for (const reason of ["network", "install_cap", "global_cap", "upstream", "disabled", "bad_response", "bad_request", "unknown"]) {
+    const limited = ["pass", "budget", "install", "network", "queue"].map((l) => `limited_${l}`);
+    for (const reason of ["network", "install_cap", "global_cap", "rate_limited", "bad_pass", "upstream", "disabled", "bad_response", "bad_request", "unknown", ...limited]) {
       for (const lang of ["pt", "en"]) expect(errorMessage(reason, lang).length).toBeGreaterThan(10);
     }
+    for (const reason of limited) expect(errorMessage(reason, "en")).not.toBe(errorMessage("bad_response", "en"));
+  });
+});
+
+describe("abuse controls", () => {
+  const PASS = "2026-10-17.abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ";
+
+  test("decide works with no pass: the header is only sent when a pass is stored", async () => {
+    let seen: any;
+    const fetchFn = async (url: string, init: any) => { seen = init; return new Response(JSON.stringify(okBody()), { status: 200 }); };
+    const anon: any = await postDecide({ baseUrl: "https://p.test", installId: "x", payload, fetchFn: fetchFn as any });
+    expect(anon.ok).toBe(true);
+    expect(Object.keys(seen.headers)).not.toContain("X-Install-Pass");
+    await postDecide({ baseUrl: "https://p.test", installId: "x", pass: PASS, payload, fetchFn: fetchFn as any });
+    expect(seen.headers["X-Install-Pass"]).toBe(PASS);
+  });
+
+  test("a limited answer turns the row amber with a reason of its own, and is not a blocking error", () => {
+    for (const limited of ["pass", "budget", "install", "network", "queue"]) {
+      const res: any = interpretDecision(200, okBody({ code: "C99", confidence: 0, action: "ask", limited }), payload);
+      expect(res).toMatchObject({ ok: false, reason: `limited_${limited}`, limited, retryAfter: null });
+      expect(res.flags).toEqual(DEFAULT_FLAGS);
+    }
+    expect(interpretDecision(200, okBody({ limited: "weird" }), payload)).toMatchObject({ ok: true });
+  });
+
+  test("bad_pass and rate_limited are separate failure reasons", () => {
+    expect(interpretDecision(401, { error: "bad_pass" }, payload)).toMatchObject({ ok: false, reason: "bad_pass" });
+    expect(interpretDecision(429, { error: "rate_limited" }, payload, { retryAfterHeader: "1" })).toMatchObject({ ok: false, reason: "rate_limited", retryAfter: RETRY_MIN });
+  });
+
+  test("registration: challenge, proof and pass travel as the contract says, and bad answers fail closed", async () => {
+    const calls: any[] = [];
+    const fetchFn = async (url: string, init: any = {}) => {
+      calls.push({ url, init });
+      if (url.endsWith("/v1/challenge")) return new Response(JSON.stringify({ v: 1, challenge: "c".repeat(71), bits: 4, exp: 1 }), { status: 200 });
+      return new Response(JSON.stringify({ pass: PASS, since: "2026-10-17", flags: DEFAULT_FLAGS }), { status: 200 });
+    };
+    const res: any = await registerInstall({ baseUrl: "https://p.test", installId: "11111111-1111-4111-8111-111111111111", fetchFn: fetchFn as any });
+    expect(res).toEqual({ ok: true, pass: PASS, since: "2026-10-17" });
+    expect(calls[0].url).toBe("https://p.test/v1/challenge");
+    expect(calls[1].init.headers["X-Install-Id"]).toBe("11111111-1111-4111-8111-111111111111");
+    const sent = JSON.parse(calls[1].init.body);
+    expect(Object.keys(sent).sort()).toEqual(["challenge", "nonce", "v"]);
+
+    const junkPass = async () => new Response(JSON.stringify({ pass: "x", since: "2026-10-17" }), { status: 200 });
+    expect(await postRegister({ baseUrl: "https://p.test", installId: "x", challenge: "c", nonce: "1", fetchFn: junkPass as any })).toMatchObject({ ok: false });
+    const capped = async () => new Response(JSON.stringify({ error: "register_cap" }), { status: 429, headers: { "Retry-After": "3600" } });
+    expect(await postRegister({ baseUrl: "https://p.test", installId: "x", challenge: "c", nonce: "1", fetchFn: capped as any })).toMatchObject({ ok: false, reason: "register_cap", status: 429 });
+    const boom = async () => { throw new TypeError("offline"); };
+    expect(await getChallenge({ baseUrl: "https://p.test", fetchFn: boom as any })).toMatchObject({ ok: false, reason: "network" });
+    expect(await registerInstall({ baseUrl: "https://p.test", installId: "x", fetchFn: boom as any })).toMatchObject({ ok: false, reason: "network" });
+  });
+
+  test("registration waits for the proxy's Retry-After, kept between 10 minutes and 6 hours", async () => {
+    const at = (seconds: string | null) => async () => new Response(JSON.stringify({ error: "register_cap" }), { status: 429, headers: seconds ? { "Retry-After": seconds } : {} });
+    const call = (seconds: string | null) => postRegister({ baseUrl: "https://p.test", installId: "x", challenge: "c", nonce: "1", fetchFn: at(seconds) as any });
+    expect(passRetryDelayMs(await call("7200"))).toBe(7200_000);
+    expect(passRetryDelayMs(await call("86400"))).toBe(6 * 3600_000);
+    expect(passRetryDelayMs(await call("30"))).toBe(10 * 60_000);
+    expect(passRetryDelayMs(await call("3600"))).toBe(3600_000);
+    expect(passRetryDelayMs(await call(null))).toBe(10 * 60_000);
+    expect(passRetryDelayMs({ ok: false, reason: "network" })).toBe(10 * 60_000);
+  });
+
+  test("a proof that runs out of time is reported, not retried in a loop", async () => {
+    const fetchFn = async () => new Response(JSON.stringify({ v: 1, challenge: "c".repeat(71), bits: 22, exp: 1 }), { status: 200 });
+    const res = await registerInstall({ baseUrl: "https://p.test", installId: "x", fetchFn: fetchFn as any, budgetMs: 30 });
+    expect(res).toMatchObject({ ok: false, reason: "pow_timeout" });
   });
 });

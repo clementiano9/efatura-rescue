@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
-import { DEFAULT_FLAGS, JEV_KEEP_DAYS, MERCHANT_KEEP_MONTHS, waitSeconds, type Flags, type JevAnswers, type Merchant, type NifLimits, type Storage } from "./storage.ts";
+import { DEFAULT_FLAGS, JEV_KEEP_DAYS, MERCHANT_KEEP_MONTHS, laneLimits, waitSeconds, type Flags, type JevAnswers, type Lane, type Merchant, type NifLimits, type Pool, type Storage } from "./storage.ts";
 
-type Job = { nif: string; enqueuedAt: number; attempts: number; nextAttemptAt: number };
+type Job = { nif: string; lane: Lane; enqueuedAt: number; attempts: number; nextAttemptAt: number };
 
 export class MemoryStorage implements Storage {
   flags: Flags = { ...DEFAULT_FLAGS };
@@ -29,15 +29,22 @@ export class MemoryStorage implements Storage {
     this.queue.delete(nif);
   }
 
-  async enqueueNif(nif: string, at: Date, maxQueue: number) {
-    if (this.queue.has(nif)) return true;
-    if (this.queue.size >= maxQueue) return false;
-    this.queue.set(nif, { nif, enqueuedAt: at.getTime(), attempts: 0, nextAttemptAt: at.getTime() });
+  async enqueueNif(nif: string, at: Date, lane: Lane, maxInLane: number) {
+    const queued = this.queue.get(nif);
+    if (queued) {
+      if (lane === "known") queued.lane = "known";
+      return true;
+    }
+    if ([...this.queue.values()].filter((j) => j.lane === lane).length >= maxInLane) return false;
+    this.queue.set(nif, { nif, lane, enqueuedAt: at.getTime(), attempts: 0, nextAttemptAt: at.getTime() });
     return true;
   }
 
-  private ordered() {
-    return [...this.queue.values()].sort((a, b) => a.enqueuedAt - b.enqueuedAt || a.nif.localeCompare(b.nif));
+  private ordered(lane?: Lane) {
+    const rank = (j: Job) => (j.lane === "known" ? 0 : 1);
+    return [...this.queue.values()]
+      .filter((j) => !lane || j.lane === lane)
+      .sort((a, b) => rank(a) - rank(b) || a.enqueuedAt - b.enqueuedAt || a.nif.localeCompare(b.nif));
   }
 
   async queuePosition(nif: string) {
@@ -45,8 +52,8 @@ export class MemoryStorage implements Storage {
     return i < 0 ? null : i + 1;
   }
 
-  async nextNifJob(at: Date) {
-    return this.ordered().find((j) => j.nextAttemptAt <= at.getTime())?.nif ?? null;
+  async nextNifJob(at: Date, lane: Lane) {
+    return this.ordered(lane).find((j) => j.nextAttemptAt <= at.getTime())?.nif ?? null;
   }
 
   async failNifJob(nif: string, _at: Date, retryAt: Date, maxAttempts: number) {
@@ -57,14 +64,14 @@ export class MemoryStorage implements Storage {
     if (job.attempts >= maxAttempts) this.queue.delete(nif);
   }
 
-  async reserveNifSlot(at: Date, limits: NifLimits) {
-    if (waitSeconds(this.nifCalls, at.getTime(), limits) > 0) return false;
+  async reserveNifSlot(at: Date, limits: NifLimits, lane: Lane) {
+    if (waitSeconds(this.nifCalls, at.getTime(), laneLimits(limits, lane)) > 0) return false;
     this.nifCalls.push(at.getTime());
     return true;
   }
 
-  async nifWaitSeconds(at: Date, limits: NifLimits) {
-    return waitSeconds(this.nifCalls, at.getTime(), limits);
+  async nifWaitSeconds(at: Date, limits: NifLimits, lane: Lane = "known") {
+    return waitSeconds(this.nifCalls, at.getTime(), laneLimits(limits, lane));
   }
 
   async getJev(hash: string, notBefore: Date) {
@@ -89,10 +96,11 @@ export class MemoryStorage implements Storage {
     return n;
   }
 
-  async reserveSpend(day: string, costEur: number, capEur: number) {
-    const row = this.spend.get(day) ?? { calls: 0, cost: 0 };
+  async reserveSpend(day: string, costEur: number, capEur: number, pool: Pool) {
+    const k = `${day}|${pool}`;
+    const row = this.spend.get(k) ?? { calls: 0, cost: 0 };
     if (row.cost + costEur > capEur + 1e-9) return false;
-    this.spend.set(day, { calls: row.calls + 1, cost: row.cost + costEur });
+    this.spend.set(k, { calls: row.calls + 1, cost: row.cost + costEur });
     return true;
   }
 

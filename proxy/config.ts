@@ -11,18 +11,54 @@ export type Config = {
   nifptGapSeconds: number;
   nifptPerHour: number;
   nifptPerDay: number;
-  nifQueueMax: number;
+  nifQueueKnown: number;
+  nifQueueNew: number;
+  nifKnownShare: number;
+  nifEnqNewInstall: number;
+  nifEnqKnownInstall: number;
+  nifEnqPerBucket: number;
+  requirePass: boolean;
+  passSecret: string;
+  passMaxAgeDays: number;
+  powBits: number;
+  powBitsMax: number;
+  powStepRegs: number;
+  regPerRange: number;
+  regAttemptsPerBucket: number;
+  anonReqsPerBucketDay: number;
+  challengeTtlS: number;
+  knownAfterDays: number;
+  knownPoolShare: number;
+  missesNewInstall: number;
+  missesKnownInstall: number;
+  missesPerBucket: number;
+  reqsPerBucketDay: number;
+  ratePerBucket: number;
+  rateBurst: number;
+  regPerBucket: number;
+  regGlobalDay: number;
+  ipv4Prefix: number;
+  ipv6Prefix: number;
+  eventsPerBucket: number;
   disabled: boolean;
 };
 
 type Env = Record<string, string | undefined>;
 
-function num(env: Env, name: string, fallback: number, min = 0): number {
+function num(env: Env, name: string, fallback: number, min = 0, max = Infinity): number {
   const raw = env[name];
   if (raw === undefined || raw === "") return fallback;
   const n = Number(raw);
-  if (!Number.isFinite(n) || n < min) throw new Error(`${name} must be a number >= ${min}`);
+  if (!Number.isFinite(n) || n < min || n > max) throw new Error(`${name} must be a number between ${min} and ${max}`);
   return n;
+}
+
+function flag(env: Env, name: string, fallback: boolean): boolean {
+  const raw = (env[name] ?? "").toLowerCase();
+  if (raw === "") return fallback;
+  if (["1", "true"].includes(raw)) return true;
+  if (["0", "false"].includes(raw)) return false;
+  throw new Error(`${name} must be true or false`);
 }
 
 export function originsFor(ids: string): string[] {
@@ -39,6 +75,9 @@ export function originsFor(ids: string): string[] {
 export function loadConfig(env: Env): Config {
   const allowedOrigins = originsFor(env.ALLOWED_EXTENSION_ID ?? "");
   if (!allowedOrigins.length) throw new Error("ALLOWED_EXTENSION_ID is required (comma-separated for several IDs)");
+  const requirePass = flag(env, "REQUIRE_PASS", true);
+  const passSecret = env.PASS_SECRET ?? "";
+  if (requirePass && passSecret.length < 16) throw new Error("PASS_SECRET (16+ characters) is required while REQUIRE_PASS is on: fly secrets set PASS_SECRET=$(openssl rand -hex 32)");
   return {
     allowedOrigins,
     installDailyCap: num(env, "INSTALL_DAILY_CAP", 300, 1),
@@ -52,7 +91,35 @@ export function loadConfig(env: Env): Config {
     nifptGapSeconds: num(env, "NIFPT_GAP_SECONDS", 60),
     nifptPerHour: num(env, "NIFPT_PER_HOUR", 10, 1),
     nifptPerDay: num(env, "NIFPT_PER_DAY", 100, 1),
-    nifQueueMax: num(env, "NIF_QUEUE_MAX", 200, 1),
+    nifQueueKnown: num(env, "NIF_QUEUE_KNOWN", 150, 1),
+    nifQueueNew: num(env, "NIF_QUEUE_NEW", 50, 1),
+    nifKnownShare: num(env, "NIF_KNOWN_SHARE", 0.7, 0, 1),
+    nifEnqNewInstall: num(env, "NIF_ENQ_NEW_INSTALL", 10),
+    nifEnqKnownInstall: num(env, "NIF_ENQ_KNOWN_INSTALL", 30),
+    nifEnqPerBucket: num(env, "NIF_ENQ_PER_BUCKET", 30),
+    requirePass,
+    passSecret,
+    passMaxAgeDays: num(env, "PASS_MAX_AGE_DAYS", 365, 1),
+    powBits: num(env, "POW_BITS", 20, 1, 22),
+    powBitsMax: num(env, "POW_BITS_MAX", 22, 1, 22),
+    powStepRegs: num(env, "POW_STEP_REGS", 100, 1),
+    regPerRange: num(env, "REG_PER_RANGE", 60),
+    regAttemptsPerBucket: num(env, "REG_ATTEMPTS_PER_BUCKET", 20),
+    anonReqsPerBucketDay: num(env, "ANON_REQS_PER_BUCKET_DAY", 300, 1),
+    challengeTtlS: num(env, "CHALLENGE_TTL_S", 600, 1),
+    knownAfterDays: num(env, "KNOWN_AFTER_DAYS", 3),
+    knownPoolShare: num(env, "KNOWN_POOL_SHARE", 0.6, 0, 1),
+    missesNewInstall: num(env, "MISSES_NEW_INSTALL", 40),
+    missesKnownInstall: num(env, "MISSES_KNOWN_INSTALL", 120),
+    missesPerBucket: num(env, "MISSES_PER_BUCKET", 100),
+    reqsPerBucketDay: num(env, "REQS_PER_BUCKET_DAY", 1500, 1),
+    ratePerBucket: num(env, "RATE_PER_BUCKET", 5, 0.01),
+    rateBurst: num(env, "RATE_BURST", 40, 1),
+    regPerBucket: num(env, "REG_PER_BUCKET", 3),
+    regGlobalDay: num(env, "REG_GLOBAL_DAY", 300),
+    ipv4Prefix: num(env, "IPV4_PREFIX", 24, 8, 32),
+    ipv6Prefix: num(env, "IPV6_PREFIX", 48, 16, 128),
+    eventsPerBucket: num(env, "EVENTS_PER_BUCKET", 20),
     disabled: ["1", "true"].includes((env.DISABLED ?? "").toLowerCase()),
   };
 }

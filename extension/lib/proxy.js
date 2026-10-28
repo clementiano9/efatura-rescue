@@ -1,10 +1,13 @@
 // Client for the key proxy (see "Proxy API contract" in ARCHITECTURE.md). Every failure becomes { ok: false, reason }.
 import { CATEGORIES, checkPayload, guardAnswer, readAnswer } from "./logic.js";
+import { solvePow } from "./pow.js";
 
 export const DEFAULT_FLAGS = { decide: true, autofill: true, message: null };
 export const RETRY_MIN = 30;
 export const RETRY_MAX = 3600;
 const FLAG_MESSAGE_MAX = 300;
+const LIMITED = ["pass", "budget", "install", "network", "queue"];
+const PASS_RE = /^\d{4}-\d{2}-\d{2}\.[\w-]{43}$/;
 
 const isObj = (o) => o !== null && typeof o === "object" && !Array.isArray(o);
 
@@ -32,7 +35,8 @@ const clampRetry = (s) => (Number.isFinite(s) && s >= 0 ? Math.min(RETRY_MAX, Ma
 export function failureReason(status, body) {
   const code = isObj(body) && typeof body.error === "string" ? body.error : null;
   if (status === 400) return "bad_response";
-  if (status === 429) return code === "global_cap" ? "global_cap" : "install_cap";
+  if (status === 401) return "bad_pass";
+  if (status === 429) return code === "global_cap" || code === "rate_limited" ? code : "install_cap";
   if (status === 503) return code === "disabled" ? "disabled" : "upstream";
   return "upstream";
 }
@@ -42,6 +46,9 @@ export function interpretDecision(status, body, payload, { retryAfterHeader, pre
   const flags = normalizeFlags(isObj(body) ? body.flags : null, prevFlags);
   if (status < 200 || status >= 300) {
     return { ok: false, reason: failureReason(status, body), retryAfter: clampRetry(Number(retryAfterHeader)), flags };
+  }
+  if (isObj(body) && LIMITED.includes(body.limited)) {
+    return { ok: false, reason: `limited_${body.limited}`, limited: body.limited, retryAfter: null, flags };
   }
   if (!isObj(body) || typeof body.code !== "string" || !Object.hasOwn(CATEGORIES, body.code)) return { ok: false, reason: "bad_response", flags };
   const { code } = body;
@@ -75,14 +82,14 @@ async function readJson(res) {
   }
 }
 
-export async function postDecide({ baseUrl, installId, payload, prevFlags, fetchFn = fetch, timeoutMs = 20_000 }) {
+export async function postDecide({ baseUrl, installId, pass, payload, prevFlags, fetchFn = fetch, timeoutMs = 20_000 }) {
   const problem = checkPayload(payload);
   if (problem) return { ok: false, reason: "bad_request", flags: prevFlags ?? DEFAULT_FLAGS };
   let res;
   try {
     res = await fetchFn(`${baseUrl}/v1/decide`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-Install-Id": installId },
+      headers: { "Content-Type": "application/json", "X-Install-Id": installId, ...(pass ? { "X-Install-Pass": pass } : {}) },
       body: JSON.stringify(payload),
       credentials: "omit",
       cache: "no-store",
@@ -92,6 +99,63 @@ export async function postDecide({ baseUrl, installId, payload, prevFlags, fetch
     return { ok: false, reason: "network", flags: prevFlags ?? DEFAULT_FLAGS };
   }
   return interpretDecision(res.status, await readJson(res), payload, { retryAfterHeader: res.headers.get("Retry-After"), prevFlags });
+}
+
+export async function getChallenge({ baseUrl, fetchFn = fetch, timeoutMs = 8000 }) {
+  try {
+    const res = await fetchFn(`${baseUrl}/v1/challenge`, { credentials: "omit", cache: "no-store", signal: AbortSignal.timeout(timeoutMs) });
+    const body = await readJson(res);
+    if (!res.ok || !isObj(body) || typeof body.challenge !== "string" || !Number.isInteger(body.bits)) return { ok: false, reason: "upstream" };
+    return { ok: true, challenge: body.challenge, bits: body.bits };
+  } catch {
+    return { ok: false, reason: "network" };
+  }
+}
+
+export async function postRegister({ baseUrl, installId, challenge, nonce, fetchFn = fetch, timeoutMs = 8000 }) {
+  try {
+    const res = await fetchFn(`${baseUrl}/v1/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Install-Id": installId },
+      body: JSON.stringify({ v: 1, challenge, nonce }),
+      credentials: "omit",
+      cache: "no-store",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const body = await readJson(res);
+    if (res.ok && isObj(body) && typeof body.pass === "string" && PASS_RE.test(body.pass) && typeof body.since === "string") {
+      return { ok: true, pass: body.pass, since: body.since };
+    }
+    const reason = isObj(body) && typeof body.error === "string" ? body.error : "upstream";
+    const wait = Number(res.headers.get("Retry-After"));
+    return { ok: false, reason, status: res.status, retryAfter: wait > 0 ? wait : null };
+  } catch {
+    return { ok: false, reason: "network" };
+  }
+}
+
+export const PASS_RETRY_MIN_MS = 10 * 60_000;
+export const PASS_RETRY_MAX_MS = 6 * 3600_000;
+
+// How long to wait before registering again after a failure: the proxy's Retry-After, kept between 10 minutes and 6 hours.
+export function passRetryDelayMs(res) {
+  const wait = Number(res?.retryAfter) * 1000;
+  return Number.isFinite(wait) && wait > 0 ? Math.min(PASS_RETRY_MAX_MS, Math.max(PASS_RETRY_MIN_MS, wait)) : PASS_RETRY_MIN_MS;
+}
+
+// Asks for a challenge, solves it and trades the solution for a signed install pass. Never throws.
+// If the proxy raised the difficulty while the proof was being solved (bad_pow), it asks once more with a fresh challenge.
+export async function registerInstall({ baseUrl, installId, fetchFn = fetch, solve = solvePow, budgetMs }) {
+  let res;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const ch = await getChallenge({ baseUrl, fetchFn });
+    if (!ch.ok) return ch;
+    const nonce = await solve({ challenge: ch.challenge, installId, bits: ch.bits, budgetMs });
+    if (nonce === null) return { ok: false, reason: "pow_timeout" };
+    res = await postRegister({ baseUrl, installId, challenge: ch.challenge, nonce, fetchFn });
+    if (res.ok || res.reason !== "bad_pow") return res;
+  }
+  return res;
 }
 
 export async function getFlags({ baseUrl, prevFlags = DEFAULT_FLAGS, fetchFn = fetch, timeoutMs = 8000 }) {

@@ -51,7 +51,7 @@ describe("event totals", () => {
     const body = dailyBody(D1, { runs_started: 99999, rows_shown: 3.7, extra: 5 });
     expect(Object.keys(body)).toEqual(["v", "day", "counts"]);
     expect(Object.keys(body.counts)).toEqual(COUNT_KEYS);
-    expect(body.counts.runs_started).toBe(10000);
+    expect(body.counts.runs_started).toBe(1000);
     expect(body.counts.rows_shown).toBe(3);
     expect(JSON.stringify(body)).not.toMatch(/install|uuid|id"/i);
   });

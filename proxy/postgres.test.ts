@@ -6,7 +6,7 @@ import { migrate } from "./migrate.ts";
 import { MemoryStorage } from "./memory.ts";
 import { PostgresStorage } from "./postgres.ts";
 import type { Storage } from "./storage.ts";
-import { INSTALL_A, NIF_1, NIF_2, setup } from "./testkit.ts";
+import { INSTALL_A, NIF_1, NIF_2, NIF_3, setup } from "./testkit.ts";
 
 // PGlite is real Postgres compiled to WASM, served over the wire protocol so Bun.sql runs unchanged.
 const port = 54000 + Math.floor(Math.random() * 900);
@@ -20,7 +20,7 @@ beforeAll(async () => {
   server = new PGLiteSocketServer({ db, port, host: "127.0.0.1" });
   await server.start();
   sql = new SQL(`postgres://postgres:postgres@127.0.0.1:${port}/postgres?sslmode=disable`, { max: 1 });
-  expect(await migrate(sql)).toEqual(["001_init.sql"]);
+  expect(await migrate(sql)).toEqual(["001_init.sql", "002_abuse.sql"]);
   pg = new PostgresStorage(sql);
 });
 
@@ -47,11 +47,28 @@ describe("migrations", () => {
 
   test("no column can hold an IP address, request body or raw install ID", async () => {
     const cols = (await sql`select column_name from information_schema.columns where table_schema = 'public'`).map((c: any) => c.column_name);
-    for (const banned of ["ip", "body", "install_id", "user_agent", "headers"]) expect(cols).not.toContain(banned);
+    for (const banned of ["ip", "body", "install_id", "user_agent", "headers", "bucket", "prefix", "network", "pass", "since"]) expect(cols).not.toContain(banned);
+  });
+
+  test("002 keeps existing rows: old spend becomes the open pool, old queue entries the known lane", async () => {
+    const old = await PGlite.create();
+    try {
+      await old.exec(await Bun.file(`${import.meta.dir}/migrations/001_init.sql`).text());
+      await old.exec("insert into nif_queue (nif, enqueued_at, next_attempt_at) values ('500000010', now(), now()); insert into daily_spend (day, calls, cost_eur) values ('2026-10-27', 3, 0.03);");
+      await old.exec(await Bun.file(`${import.meta.dir}/migrations/002_abuse.sql`).text());
+      expect((await old.query("select lane from nif_queue")).rows).toEqual([{ lane: "known" }]);
+      expect((await old.query("select pool, calls from daily_spend")).rows).toEqual([{ pool: "open", calls: 3 }]);
+      await old.exec("insert into daily_spend (day, pool, calls, cost_eur) values ('2026-10-27', 'known', 1, 0.01)");
+      await expect(old.exec("insert into daily_spend (day, pool, calls, cost_eur) values ('2026-10-27', 'known', 1, 0.01)")).rejects.toThrow();
+      await expect(old.exec("insert into daily_spend (day, pool) values ('2026-10-27', 'vip')")).rejects.toThrow();
+      await expect(old.exec("insert into nif_queue (nif, enqueued_at, next_attempt_at, lane) values ('500000027', now(), now(), 'vip')")).rejects.toThrow();
+    } finally {
+      await old.close();
+    }
   });
 });
 
-const limits = { gapSeconds: 60, perHour: 2, perDay: 3 };
+const limits = { gapSeconds: 60, perHour: 2, perDay: 3, knownShare: 0.7 };
 const T0 = new Date("2026-10-27T10:00:00Z");
 const after = (s: number) => new Date(T0.getTime() + s * 1000);
 const answers = { category: { choice: "C11", probabilities: { C11: 0.9, C99: 0.1 }, confidence: 0.9 } };
@@ -62,7 +79,7 @@ function storageContract(name: string, make: () => Promise<Storage>) {
       const s = await make();
       expect(await s.getFlags()).toEqual({ decide: true, autofill: true, message: null });
       expect(await s.getMerchant(NIF_1)).toBeNull();
-      expect(await s.enqueueNif(NIF_1, T0, 10)).toBe(true);
+      expect(await s.enqueueNif(NIF_1, T0, "known", 10)).toBe(true);
       expect(await s.queuePosition(NIF_1)).toBe(1);
       await s.saveMerchant(NIF_1, { name: "Gym SA", caes: ["93130", "47640"], activity: "Gym" }, T0);
       expect(await s.getMerchant(NIF_1)).toEqual({ name: "Gym SA", caes: ["93130", "47640"], activity: "Gym" });
@@ -73,16 +90,16 @@ function storageContract(name: string, make: () => Promise<Storage>) {
 
     test("queue order, cap, retry and give-up", async () => {
       const s = await make();
-      expect(await s.enqueueNif(NIF_2, T0, 2)).toBe(true);
-      expect(await s.enqueueNif(NIF_1, after(1), 2)).toBe(true);
-      expect(await s.enqueueNif(NIF_1, after(5), 2)).toBe(true);
-      expect(await s.enqueueNif("500000050", after(2), 2)).toBe(false);
+      expect(await s.enqueueNif(NIF_2, T0, "known", 2)).toBe(true);
+      expect(await s.enqueueNif(NIF_1, after(1), "known", 2)).toBe(true);
+      expect(await s.enqueueNif(NIF_1, after(5), "known", 2)).toBe(true);
+      expect(await s.enqueueNif("500000050", after(2), "known", 2)).toBe(false);
       expect(await s.queuePosition(NIF_2)).toBe(1);
       expect(await s.queuePosition(NIF_1)).toBe(2);
-      expect(await s.nextNifJob(after(3))).toBe(NIF_2);
+      expect(await s.nextNifJob(after(3), "known")).toBe(NIF_2);
       await s.failNifJob(NIF_2, after(3), after(300), 2);
-      expect(await s.nextNifJob(after(10))).toBe(NIF_1);
-      expect(await s.nextNifJob(after(400))).toBe(NIF_2);
+      expect(await s.nextNifJob(after(10), "known")).toBe(NIF_1);
+      expect(await s.nextNifJob(after(400), "known")).toBe(NIF_2);
       await s.failNifJob(NIF_2, after(400), after(700), 2);
       expect(await s.queuePosition(NIF_2)).toBeNull();
     });
@@ -90,14 +107,14 @@ function storageContract(name: string, make: () => Promise<Storage>) {
     test("nif.pt slots honour gap, hourly and daily limits", async () => {
       const s = await make();
       expect(await s.nifWaitSeconds(T0, limits)).toBe(0);
-      expect(await s.reserveNifSlot(T0, limits)).toBe(true);
-      expect(await s.reserveNifSlot(after(30), limits)).toBe(false);
+      expect(await s.reserveNifSlot(T0, limits, "known")).toBe(true);
+      expect(await s.reserveNifSlot(after(30), limits, "known")).toBe(false);
       expect(await s.nifWaitSeconds(after(30), limits)).toBe(30);
-      expect(await s.reserveNifSlot(after(61), limits)).toBe(true);
-      expect(await s.reserveNifSlot(after(130), limits)).toBe(false);
+      expect(await s.reserveNifSlot(after(61), limits, "known")).toBe(true);
+      expect(await s.reserveNifSlot(after(130), limits, "known")).toBe(false);
       expect(await s.nifWaitSeconds(after(130), limits)).toBe(3600 - 130);
-      expect(await s.reserveNifSlot(after(3700), limits)).toBe(true);
-      expect(await s.reserveNifSlot(after(7400), limits)).toBe(false);
+      expect(await s.reserveNifSlot(after(3700), limits, "known")).toBe(true);
+      expect(await s.reserveNifSlot(after(7400), limits, "known")).toBe(false);
     });
 
     test("Jev cache by hash with an expiry floor", async () => {
@@ -118,11 +135,57 @@ function storageContract(name: string, make: () => Promise<Storage>) {
       expect(await Promise.all([s.bumpInstall("2026-10-27", "k"), s.bumpInstall("2026-10-27", "k"), s.bumpInstall("2026-10-27", "k")]).then((r) => r.sort())).toEqual([1, 2, 3]);
       expect(await s.bumpInstall("2026-10-27", "other")).toBe(1);
 
-      expect(await s.reserveSpend("2026-10-27", 0.01, 0.02)).toBe(true);
-      expect(await s.reserveSpend("2026-10-27", 0.01, 0.02)).toBe(true);
-      expect(await s.reserveSpend("2026-10-27", 0.01, 0.02)).toBe(false);
-      expect(await s.reserveSpend("2026-10-28", 0.5, 0.2)).toBe(false);
-      expect(await s.reserveSpend("2026-10-28", 0.1, 0.2)).toBe(true);
+      expect(await s.reserveSpend("2026-10-27", 0.01, 0.02, "open")).toBe(true);
+      expect(await s.reserveSpend("2026-10-27", 0.01, 0.02, "open")).toBe(true);
+      expect(await s.reserveSpend("2026-10-27", 0.01, 0.02, "open")).toBe(false);
+      expect(await s.reserveSpend("2026-10-28", 0.5, 0.2, "open")).toBe(false);
+      expect(await s.reserveSpend("2026-10-28", 0.1, 0.2, "open")).toBe(true);
+    });
+
+    test("spend pools are counted apart", async () => {
+      const s = await make();
+      expect(await s.reserveSpend("2026-10-27", 0.01, 0.01, "known")).toBe(true);
+      expect(await s.reserveSpend("2026-10-27", 0.01, 0.01, "known")).toBe(false);
+      expect(await s.reserveSpend("2026-10-27", 0.01, 0.01, "open")).toBe(true);
+      expect(await s.reserveSpend("2026-10-27", 0.01, 0.01, "open")).toBe(false);
+      expect(await Promise.all([1, 2, 3].map(() => s.reserveSpend("2026-10-28", 0.01, 0.02, "known"))).then((r) => r.filter(Boolean).length)).toBe(2);
+    });
+
+    test("queue lanes: separate caps, known first, a new-lane NIF moves up when a known install asks", async () => {
+      const s = await make();
+      expect(await s.enqueueNif(NIF_1, T0, "new", 1)).toBe(true);
+      expect(await s.enqueueNif(NIF_2, after(1), "new", 1)).toBe(false);
+      expect(await s.enqueueNif(NIF_2, after(1), "known", 1)).toBe(true);
+      expect(await s.queuePosition(NIF_2)).toBe(1);
+      expect(await s.queuePosition(NIF_1)).toBe(2);
+      expect(await s.nextNifJob(after(2), "known")).toBe(NIF_2);
+      expect(await s.nextNifJob(after(2), "new")).toBe(NIF_1);
+
+      expect(await s.enqueueNif(NIF_1, after(3), "known", 1)).toBe(true);
+      expect(await s.nextNifJob(after(4), "known")).toBe(NIF_1);
+      expect(await s.nextNifJob(after(4), "new")).toBeNull();
+      expect(await s.enqueueNif(NIF_1, after(5), "new", 1)).toBe(true);
+      expect(await s.nextNifJob(after(6), "new")).toBeNull();
+    });
+
+    test("the lane cap holds when many requests enqueue at once", async () => {
+      const s = await make();
+      const nifs = ["500000030", "500000031", "500000032", "500000033", "500000034", "500000035"];
+      const results = await Promise.all(nifs.map((nif) => s.enqueueNif(nif, T0, "new", 2)));
+      expect(results.filter(Boolean)).toHaveLength(2);
+      const k = await make();
+      const known = await Promise.all(nifs.map((nif) => k.enqueueNif(nif, T0, "known", 3)));
+      expect(known.filter(Boolean)).toHaveLength(3);
+    });
+
+    test("the new lane may use only the share of daily nif.pt calls that the known lane does not keep", async () => {
+      const s = await make();
+      const wide = { gapSeconds: 60, perHour: 100, perDay: 10, knownShare: 0.7 };
+      for (let i = 0; i < 3; i++) expect(await s.reserveNifSlot(after(i * 61), wide, "new")).toBe(true);
+      expect(await s.reserveNifSlot(after(3 * 61), wide, "new")).toBe(false);
+      expect(await s.nifWaitSeconds(after(3 * 61), wide, "new")).toBeGreaterThan(80_000);
+      expect(await s.nifWaitSeconds(after(3 * 61), wide, "known")).toBe(0);
+      expect(await s.reserveNifSlot(after(3 * 61), wide, "known")).toBe(true);
     });
 
     test("events add up; cleanup drops old salts and counters", async () => {
@@ -189,7 +252,7 @@ describe("postgres specifics", () => {
 
   test("the whole app runs on Postgres: one lookup, cache, caps, nothing identifying stored", async () => {
     await sql.unsafe("truncate merchants, nif_queue, nif_calls, jev_cache, daily_salt, install_usage, daily_spend, event_totals");
-    const t = setup(pg, { INSTALL_DAILY_CAP: "4", DAILY_SPEND_EUR: "0.02", JEV_CALL_COST_EUR: "0.01" });
+    const t = setup(pg, { INSTALL_DAILY_CAP: "4", DAILY_SPEND_EUR: "0.02", JEV_CALL_COST_EUR: "0.01", KNOWN_POOL_SHARE: "0.5" });
     const mixed = { vatShares: { "6": 0.5, "23": 0.5 } };
 
     const first: any = await (await t.decide(t.payload(NIF_1, mixed))).json();
@@ -211,14 +274,33 @@ describe("postgres specifics", () => {
     const other = "33333333-3333-4333-8333-333333333333";
     expect((await t.decide(t.payload(NIF_1, { vatShares: { "6": 0.3, "23": 0.7 } }), other)).status).toBe(200);
     const overSpend = await t.decide(t.payload(NIF_1, { vatShares: { "6": 0.2, "23": 0.8 } }), other);
-    expect(overSpend.status).toBe(429);
-    expect(((await overSpend.json()) as any).error).toBe("global_cap");
+    expect(overSpend.status).toBe(200);
+    expect(((await overSpend.json()) as any)).toMatchObject({ action: "ask", limited: "budget" });
 
     const stored = JSON.stringify(await sql`select * from install_usage`) + JSON.stringify(await sql`select * from daily_salt`);
     expect(stored).not.toContain(INSTALL_A);
     expect(stored).not.toContain(other);
-    const [spend] = await sql`select calls::int as calls, cost_eur::float as cost from daily_spend`;
-    expect(spend).toEqual({ calls: 2, cost: 0.02 });
+    const spend = await sql`select pool, calls::int as calls, cost_eur::float as cost from daily_spend order by pool`;
+    expect(spend.map((r: any) => ({ ...r }))).toEqual([{ pool: "known", calls: 1, cost: 0.01 }, { pool: "open", calls: 1, cost: 0.01 }]);
+  });
+
+  test("the abuse controls run on Postgres: lanes, pools and an anonymous caller", async () => {
+    await sql.unsafe("truncate merchants, nif_queue, nif_calls, jev_cache, daily_salt, install_usage, daily_spend, event_totals");
+    const t = setup(pg, { NIFPT_KEY: "", DAILY_SPEND_EUR: "0.02", KNOWN_POOL_SHARE: "0.5" });
+    const mixed = { vatShares: { "6": 0.5, "23": 0.5 } };
+
+    const fresh = "44444444-4444-4444-8444-444444444444";
+    expect(((await (await t.decide(t.payload(NIF_1, mixed), fresh, { passAgeDays: 0 })).json()) as any).caeKnown).toBe(false);
+    expect(((await (await t.decide(t.payload(NIF_2, mixed), INSTALL_A)).json()) as any).caeKnown).toBe(false);
+    const anon = (await (await t.decide(t.payload("500000100"), "55555555-5555-4555-8555-555555555555", { pass: null })).json()) as any;
+    expect(anon).toMatchObject({ caeKnown: true, limited: "pass" });
+    const unknownToAnon = (await (await t.decide(t.payload(NIF_3), "55555555-5555-4555-8555-555555555555", { pass: null })).json()) as any;
+    expect(unknownToAnon).toMatchObject({ caeKnown: false, limited: "pass" });
+    expect((await sql`select nif, lane from nif_queue order by nif`).map((r: any) => [r.nif, r.lane])).toEqual([[NIF_1, "new"], [NIF_2, "known"]]);
+
+    await t.decide(t.payload(NIF_1, mixed), INSTALL_A);
+    expect((await sql`select lane from nif_queue where nif = ${NIF_1}`)[0].lane).toBe("known");
+    expect((await sql`select count(*)::int as n from daily_spend`)[0].n).toBe(0);
   });
 
   test("events through the app", async () => {

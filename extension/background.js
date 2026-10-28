@@ -1,6 +1,6 @@
 import * as byok from "./lib/byok.js";
 import { applyEvent, completedDays, dailyBody, emptyState, isEmpty, pruneDays, utcDay } from "./lib/events.js";
-import { DEFAULT_FLAGS, RETRY_MIN, getFlags, postDecide, postEvents } from "./lib/proxy.js";
+import { DEFAULT_FLAGS, PASS_RETRY_MIN_MS, RETRY_MIN, getFlags, passRetryDelayMs, postDecide, postEvents, registerInstall } from "./lib/proxy.js";
 
 const PROXY_URL = "https://efatura-rescue-proxy.fly.dev";
 
@@ -31,7 +31,46 @@ chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   await installId();
   if (reason === "install") await chrome.storage.local.set({ installedAt: utcDay() });
   syncAlarms();
+  ensurePass();
 });
+
+// ---------- Install pass: a one-off proof of work, always in the background so a decide never waits for it ----------
+
+const loadPass = async () => (await chrome.storage.local.get("pass")).pass ?? null;
+
+function ensurePass() {
+  return locked("pass", async () => {
+    try {
+      if ((await byok.isEnabled()) || (await loadPass())) return;
+      const { passRetryAt = 0 } = await chrome.storage.local.get("passRetryAt");
+      if (Date.now() < passRetryAt) return;
+      await chrome.storage.local.set({ passRetryAt: Date.now() + PASS_RETRY_MIN_MS });
+      const res = await registerInstall({ baseUrl: PROXY_URL, installId: await installId() });
+      if (res.ok) await storePass({ pass: res.pass, since: res.since });
+      else await chrome.storage.local.set({ passRetryAt: Date.now() + passRetryDelayMs(res) });
+    } catch {}
+  });
+}
+
+// A late bad_pass reply must not delete a newer pass that was stored in the meantime. These two use their own short lock,
+// not the "pass" lock that ensurePass holds during the proof of work, so a decide never waits for that work.
+const storePass = (value) => locked("passStore", () => chrome.storage.local.set({ pass: value }));
+const dropPass = (sent) =>
+  locked("passStore", async () => {
+    if ((await loadPass())?.pass === sent) await chrome.storage.local.remove("pass");
+  });
+
+// Without a pass the proxy still answers cached and known merchants. A refused pass is dropped and renewed once, and this ask goes on without it.
+async function askProxy(payload, prevFlags) {
+  const base = { baseUrl: PROXY_URL, installId: await installId(), payload, prevFlags };
+  const stored = await loadPass();
+  if (!stored) ensurePass();
+  const res = await postDecide({ ...base, pass: stored?.pass });
+  if (res.ok || res.reason !== "bad_pass") return res;
+  await dropPass(stored?.pass);
+  ensurePass();
+  return postDecide(base);
+}
 
 // ---------- Remote flags ----------
 
@@ -101,7 +140,7 @@ async function retryWaiting() {
   if (flags.decide && !(await byok.isEnabled())) {
     const due = Object.entries(waiting).filter(([, w]) => w.payload && w.due <= now).slice(0, RETRIES_PER_ALARM);
     for (const [nif, w] of due) {
-      const res = await postDecide({ baseUrl: PROXY_URL, installId: await installId(), payload: w.payload, prevFlags: flags });
+      const res = await askProxy(w.payload, flags);
       await saveFlags(res.flags);
       if (res.ok && res.caeKnown) {
         await notifyMerchant(nif);
@@ -135,7 +174,7 @@ async function decide(payload, tabId) {
     return { ...res, flags: prevFlags };
   }
 
-  const res = await postDecide({ baseUrl: PROXY_URL, installId: await installId(), payload, prevFlags });
+  const res = await askProxy(payload, prevFlags);
   await saveFlags(res.flags);
   if (!res.ok && BLOCKING.has(res.reason)) {
     blocked = { until: Date.now() + (res.retryAfter ?? 600) * 1000, result: res };

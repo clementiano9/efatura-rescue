@@ -72,7 +72,8 @@ describe("keys used by the extension", () => {
   });
 
   test("every proxy failure reason has a message", () => {
-    for (const reason of ["network", "install_cap", "global_cap", "upstream", "disabled", "bad_response"]) expect(has(`error_${reason}`), reason).toBe(true);
+    const limited = ["pass", "budget", "install", "network", "queue"].map((l) => `limited_${l}`);
+    for (const reason of ["network", "install_cap", "global_cap", "rate_limited", "bad_pass", "upstream", "disabled", "bad_response", ...limited]) expect(has(`error_${reason}`), reason).toBe(true);
     expect(errorMessage("unknown", "pt")).toBe(pt.error_bad_response.message);
     expect(errorMessage("network", "en")).toBe(en.error_network.message);
   });

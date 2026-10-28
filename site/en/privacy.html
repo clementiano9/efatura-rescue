@@ -76,7 +76,7 @@ footer{margin-top:48px;padding-top:16px;border-top:1px solid var(--rule);color:v
 </div>
 <p>The request also has a format version number. The server refuses any other field.</p>
 <p><strong>We do not send:</strong> amounts, dates, invoice numbers, item descriptions, the merchant's name as printed on the invoice, your name, your NIF, your cookies or your portal session.</p>
-<p>As with any internet connection, the server sees your computer's IP address during the request. Our code does not keep the IP address.</p>
+<p>As with any internet connection, the server sees your computer's IP address during the request. Our code does not keep the IP address. To stop abuse, the server calculates, in memory only, a code from the network part of your IP address (without the last digits) and a random secret that changes every day at 00:00 UTC. This code and its counters are never written to disk and disappear at the end of the day.</p>
 
 <h2 id="sole-traders">5. NIFs of sole traders</h2>
 <p>Some merchants are individual people: for example, a doctor, a tutor or a hairdresser who trades as a sole trader (empresário em nome individual). The NIF of these people is personal data. So are their registered name and activity. We treat this data as personal data.</p>
@@ -106,15 +106,16 @@ footer{margin-top:48px;padding-top:16px;border-top:1px solid var(--rule);color:v
 <tr><td>nif.pt lookup queue</td><td>Merchant NIFs that still need a lookup.</td><td>Until the lookup is done.</td></tr>
 <tr><td>Jev answer cache</td><td>A fingerprint (SHA-256 hash) of the request and the answer: category and probabilities. It does not keep the request or the install ID. All users with the same merchant and the same VAT mix share one entry.</td><td>90 days after it is made, then deleted.</td></tr>
 <tr><td>Daily cap counters</td><td>A code made from the install ID (see section 8) and the day's number of requests.</td><td>Deleted at the end of each day (00:00 UTC).</td></tr>
+<tr><td>Per-network counters</td><td>Network code (see section 4) and number of requests</td><td>In memory only; deleted at 00:00 UTC</td></tr>
 <tr><td>Anonymous daily totals</td><td>The day's sums across all users (see section 9).</td><td>While the project runs. They hold no personal data.</td></tr>
 <tr><td>Daily cost and switches</td><td>The day's number of calls and total cost; switches to turn the service off.</td><td>While the project runs. They hold no personal data.</td></tr>
 </tbody>
 </table>
 </div>
-<p>No table holds the install ID, the content of requests or IP addresses. Our code writes no request logs.</p>
+<p>No table holds the install ID, the content of requests or IP addresses. Our code writes no request logs. Per-install request counters are kept in memory only and are cleared at 00:00 UTC.</p>
 
 <h2 id="install-id">8. The install ID</h2>
-<p>Each install has a random number. It limits each install to about 300 invoices a day. This protects the service from abuse and from costs with no limit.</p>
+<p>Each install has a random number. It limits each install per day. On first use, the extension does a small calculation and the server returns a signed pass with the registration date; the pass stays in your Chrome and holds nothing about you. This protects the service from abuse and from costs with no limit.</p>
 <p>The proxy never keeps this number in its original form. It makes a code with HMAC-SHA256 and a random secret that changes every day at 00:00 UTC. At the end of the day, we delete the secret and the counters. So counters from different days cannot be linked to each other, or to you.</p>
 <p>If you remove the extension, the number is gone from your computer.</p>
 
@@ -139,7 +140,7 @@ footer{margin-top:48px;padding-top:16px;border-top:1px solid var(--rule);color:v
 <mark class="todo">TODO-VERIFY: the email provider, its location and the double opt-in flow, as built on the final home page.</mark>
 
 <h2 id="legal-basis">13. Legal basis</h2>
-<p><strong>Proxy, merchant cache and daily cap:</strong> legitimate interest (GDPR article 6(1)(f)). The interest is to give you the service you ask for when you press the sort button, and to protect the service from abuse. We weighed this against your rights: we send the minimum data, we make no accounts, we keep nothing that identifies you and we use the data for nothing else. For sole traders, the data comes from public records and is used only to classify invoices.</p>
+<p><strong>Proxy, merchant cache, daily cap and the per-network counters:</strong> legitimate interest (GDPR article 6(1)(f)). The interest is to give you the service you ask for when you press the sort button, and to protect the service from abuse. We weighed this against your rights: we send the minimum data, we make no accounts, we keep nothing that identifies you and we use the data for nothing else. For sole traders, the data comes from public records and is used only to classify invoices.</p>
 <p><strong>Daily totals:</strong> legitimate interest in knowing whether the extension works. You can turn them off at any time.</p>
 <p><strong>Email list:</strong> your consent (GDPR article 6(1)(a)). You can withdraw it at any time.</p>
 <mark class="todo">TODO-VERIFY: legal basis to be reviewed by the owner (ideally with a lawyer), including the daily totals and the processing of sole traders' NIFs.</mark>

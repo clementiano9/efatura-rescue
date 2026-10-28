@@ -1,9 +1,13 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { EVENT_KEYS } from "./app.ts";
+import { EVENT_KEYS, EVENT_MAX } from "./app.ts";
 import { MemoryStorage } from "./memory.ts";
 import { validNif } from "./nif.ts";
 import { waitSeconds } from "./storage.ts";
-import { INSTALL_A, INSTALL_B, NIF_1, NIF_2, ORIGIN, nifWith, setup } from "./testkit.ts";
+import * as client from "../extension/lib/proxy.js";
+import { loadConfig } from "./config.ts";
+import { Guard, leadingZeroBits, signPass } from "./guard.ts";
+import { EXT_ID, INSTALL_A, INSTALL_B, NIF_1, NIF_2, ORIGIN, TEST_PASS_SECRET, installId, nifWith, setup, solvePow } from "./testkit.ts";
+import { createHash } from "node:crypto";
 
 const mixed = { vatShares: { "6": 0.5, "23": 0.5 } };
 
@@ -47,6 +51,7 @@ describe("request validation", () => {
     const pre = await t.call("/v1/decide", { method: "OPTIONS" });
     expect(pre.status).toBe(204);
     expect(pre.headers.get("access-control-allow-headers")).toContain("X-Install-Id");
+    expect(pre.headers.get("access-control-allow-headers")).toContain("X-Install-Pass");
     const denied = await t.call("/v1/flags", { origin: "https://evil.example" });
     expect(denied.headers.get("access-control-allow-origin")).toBeNull();
   });
@@ -123,17 +128,19 @@ describe("caps", () => {
     expect(store.installs.size).toBe(1);
   });
 
-  test("global spend cap returns 429 global_cap, but cached answers are still served", async () => {
-    const t = setup(new MemoryStorage(), { DAILY_SPEND_EUR: "0.03", JEV_CALL_COST_EUR: "0.01" });
-    const shares = [0.2, 0.3, 0.4, 0.5].map((s) => ({ vatShares: { "6": s, "23": +(1 - s).toFixed(2) } }));
-    for (const s of shares.slice(0, 3)) expect((await t.decide(t.payload(NIF_1, s))).status).toBe(200);
-    const over = await t.decide(t.payload(NIF_1, shares[3]));
-    expect(over.status).toBe(429);
+  test("spend cap: decide answers 200 ask limited:budget, and cached answers are still served", async () => {
+    const t = setup(new MemoryStorage(), { DAILY_SPEND_EUR: "0.05", JEV_CALL_COST_EUR: "0.01" });
+    const shares = [0.2, 0.3, 0.4, 0.5, 0.6, 0.7].map((s) => ({ vatShares: { "6": s, "23": +(1 - s).toFixed(2) } }));
+    for (const s of shares.slice(0, 5)) {
+      const ok: any = await (await t.decide(t.payload(NIF_1, s))).json();
+      expect(ok).not.toHaveProperty("limited");
+    }
+    const over = await t.decide(t.payload(NIF_1, shares[5]));
+    expect(over.status).toBe(200);
     const body: any = await over.json();
-    expect(body.error).toBe("global_cap");
-    expect(body.flags.decide).toBe(true);
+    expect(body).toMatchObject({ action: "ask", limited: "budget", code: "C99", confidence: 0, caeKnown: true, flags: { decide: true } });
     expect(((await (await t.decide(t.payload(NIF_1, shares[0]))).json()) as any).cached).toBe(true);
-    expect(t.upstream.state.jevCalls).toHaveLength(3);
+    expect(t.upstream.state.jevCalls).toHaveLength(5);
   });
 });
 
@@ -232,7 +239,7 @@ describe("nif.pt", () => {
     expect(validNif("596030827")).toBe(true);
     expect(validNif("596030828")).toBe(false);
     expect(validNif("012345678")).toBe(false);
-    const limits = { gapSeconds: 60, perHour: 2, perDay: 3 };
+    const limits = { gapSeconds: 60, perHour: 2, perDay: 3, knownShare: 0.7 };
     const now = 10_000_000_000;
     expect(waitSeconds([], now, limits)).toBe(0);
     expect(waitSeconds([now - 30_000], now, limits)).toBe(30);
@@ -305,7 +312,7 @@ describe("events", () => {
       { v: 1, day, counts: { rows: { shown: 1 } } },
       { v: 1, day, counts: { runs_started: -1 } },
       { v: 1, day, counts: { runs_started: 1.5 } },
-      { v: 1, day, counts: { runs_started: 10_001 } },
+      { v: 1, day, counts: { runs_started: 1_001 } },
       { v: 1, day, counts: { runs_started: "1" } },
       { v: 1, day, counts: { runs_started: 1 }, installId: INSTALL_A },
       { v: 2, day, counts: {} },
@@ -362,5 +369,782 @@ describe("silence", () => {
     } finally {
       for (const spy of spies) spy.mockRestore();
     }
+  });
+
+  test("registration, challenges, bad passes and rate limits print nothing either", async () => {
+    const spies = [spyOn(console, "log"), spyOn(console, "info"), spyOn(console, "warn"), spyOn(console, "error"), spyOn(process.stdout, "write"), spyOn(process.stderr, "write")];
+    try {
+      const t = setup(new MemoryStorage());
+      const body = await t.registrationBody(INSTALL_A);
+      await t.call("/v1/register", { body, install: INSTALL_A });
+      await t.call("/v1/register", { body, install: INSTALL_A });
+      await t.decide(t.payload(NIF_1, mixed), INSTALL_A, { pass: "forged" });
+      await t.decide(t.payload(NIF_1, mixed), INSTALL_A, { pass: null });
+      for (let i = 0; i < 45; i++) await t.call("/v1/challenge");
+      for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+});
+
+const miss = (i: number) => ({ vatShares: { "6": i / 100, "23": +(1 - i / 100).toFixed(2) } });
+const json = async (res: Response): Promise<any> => res.json();
+const dumpOf = (store: MemoryStorage) => JSON.stringify(store, (_k, v) => (v instanceof Map ? [...v] : v));
+
+describe("config", () => {
+  const base = { ALLOWED_EXTENSION_ID: EXT_ID };
+
+  test("PASS_SECRET is required while REQUIRE_PASS is on, so a deploy without it fails at startup", () => {
+    expect(() => loadConfig(base)).toThrow(/PASS_SECRET/);
+    expect(() => loadConfig({ ...base, PASS_SECRET: "short" })).toThrow(/PASS_SECRET/);
+    expect(() => loadConfig({ ...base, REQUIRE_PASS: "maybe", PASS_SECRET: TEST_PASS_SECRET })).toThrow(/REQUIRE_PASS/);
+    expect(loadConfig({ ...base, REQUIRE_PASS: "false" }).requirePass).toBe(false);
+  });
+
+  test("proof-of-work levels above what a device can solve are refused at startup", () => {
+    expect(() => loadConfig({ ...base, PASS_SECRET: TEST_PASS_SECRET, POW_BITS_MAX: "23" })).toThrow(/POW_BITS_MAX/);
+    expect(() => loadConfig({ ...base, PASS_SECRET: TEST_PASS_SECRET, POW_BITS: "23" })).toThrow(/POW_BITS/);
+  });
+
+  test("defaults match the abuse plan", () => {
+    expect(loadConfig({ ...base, PASS_SECRET: TEST_PASS_SECRET })).toMatchObject({
+      requirePass: true, passMaxAgeDays: 365, powBits: 20, powBitsMax: 22, regPerRange: 60, regAttemptsPerBucket: 20, challengeTtlS: 600, knownAfterDays: 3, knownPoolShare: 0.6,
+      missesNewInstall: 40, missesKnownInstall: 120, missesPerBucket: 100, reqsPerBucketDay: 1500, ratePerBucket: 5, rateBurst: 40,
+      regPerBucket: 3, regGlobalDay: 300, ipv4Prefix: 24, ipv6Prefix: 48, nifQueueKnown: 150, nifQueueNew: 50, nifKnownShare: 0.7,
+      nifEnqNewInstall: 10, nifEnqKnownInstall: 30, nifEnqPerBucket: 30, eventsPerBucket: 20, installDailyCap: 300, dailySpendEur: 5,
+    });
+  });
+});
+
+describe("abuse: no pass", () => {
+  test("a caller with the extension's Origin and no pass gets cache hits only; a miss spends nothing and queues nothing", async () => {
+    const store = new MemoryStorage();
+    const t = setup(store);
+    await t.decide(t.payload(NIF_1, mixed));
+    const spent = dumpOf(store);
+    const jevCalls = t.upstream.state.jevCalls.length;
+
+    const hit = await json(await t.decide(t.payload(NIF_1, mixed), installId(1), { pass: null }));
+    expect(hit).toMatchObject({ code: "C11", cached: true, caeKnown: true });
+    expect(hit).not.toHaveProperty("limited");
+
+    const missRes = await t.decide(t.payload(NIF_1, miss(10)), installId(1), { pass: null });
+    expect(missRes.status).toBe(200);
+    expect(await json(missRes)).toMatchObject({ action: "ask", limited: "pass", code: "C99", confidence: 0, caeKnown: true });
+
+    const unknown = await json(await t.decide(t.payload(NIF_2, mixed), installId(2), { pass: null }));
+    expect(unknown).toMatchObject({ action: "ask", limited: "pass", caeKnown: false });
+
+    expect(t.upstream.state.jevCalls).toHaveLength(jevCalls);
+    expect(t.upstream.state.nifCalls).toEqual([NIF_1]);
+    expect(store.queue.size).toBe(0);
+    expect(dumpOf(store)).toBe(spent);
+  });
+
+  test("REQUIRE_PASS=false treats a missing pass as a new install instead", async () => {
+    const store = new MemoryStorage();
+    const t = setup(store, { REQUIRE_PASS: "false" });
+    const body = await json(await t.decide(t.payload(NIF_1, mixed), INSTALL_A, { pass: null }));
+    expect(body).toMatchObject({ code: "C11", cached: false });
+    expect(store.spend.get("2026-10-27|open")?.calls).toBe(1);
+  });
+});
+
+describe("abuse: registration and proof of work", () => {
+  test("a valid proof returns a pass that decide accepts as a new install", async () => {
+    const store = new MemoryStorage();
+    const t = setup(store);
+    const res = await t.register(INSTALL_B);
+    expect(res.status).toBe(200);
+    const body = await json(res);
+    expect(body.since).toBe("2026-10-27");
+    expect(body.pass).toMatch(/^2026-10-27\.[\w-]{43}$/);
+    expect(body.flags).toEqual({ decide: true, autofill: true, message: null });
+    expect(Object.keys(body).sort()).toEqual(["flags", "pass", "since"]);
+    const decided = await t.decide(t.payload(NIF_1, mixed), INSTALL_B, { pass: body.pass });
+    expect(decided.status).toBe(200);
+    expect(store.spend.get("2026-10-27|open")?.calls).toBe(1);
+    expect(store.spend.has("2026-10-27|known")).toBe(false);
+  });
+
+  test("a pass earns the known tier after KNOWN_AFTER_DAYS", async () => {
+    const store = new MemoryStorage();
+    const t = setup(store);
+    await t.decide(t.payload(NIF_1, miss(11)), INSTALL_A, { passAgeDays: 2 });
+    await t.decide(t.payload(NIF_1, miss(12)), INSTALL_A, { passAgeDays: 3 });
+    expect(store.spend.get("2026-10-27|open")?.calls).toBe(1);
+    expect(store.spend.get("2026-10-27|known")?.calls).toBe(1);
+  });
+
+  test("rotating install IDs from one bucket: registration 4 gets register_cap, and spend does not change", async () => {
+    const store = new MemoryStorage();
+    const t = setup(store);
+    for (let i = 1; i <= 3; i++) expect((await t.register(installId(i))).status).toBe(200);
+    const fourth = await t.register(installId(4));
+    expect(fourth.status).toBe(429);
+    expect((await json(fourth)).error).toBe("register_cap");
+    expect(fourth.headers.get("retry-after")).toBe(String(14 * 3600));
+    expect(store.spend.size).toBe(0);
+    expect(t.upstream.state.jevCalls).toHaveLength(0);
+    expect((await t.register(installId(5), "198.51.100.200")).status).toBe(429);
+    expect((await t.register(installId(6), "192.0.2.9")).status).toBe(200);
+  });
+
+  test("past REG_GLOBAL_DAY registration is not refused, the proof of work just goes to the highest level", async () => {
+    const t = setup(new MemoryStorage(), { POW_BITS: "4", POW_BITS_MAX: "6", REG_GLOBAL_DAY: "2", POW_STEP_REGS: "100" });
+    expect((await t.challenge()).bits).toBe(4);
+    expect((await t.register(installId(1), "192.0.2.1")).status).toBe(200);
+    expect((await t.register(installId(2), "198.18.4.4")).status).toBe(200);
+    expect((await t.challenge()).bits).toBe(6);
+    expect((await t.register(installId(3), "203.0.113.9")).status).toBe(200);
+    expect((await t.challenge()).bits).toBe(6);
+  });
+
+  test("a busy IPv4 /16 or IPv6 /40 is asked for 2 more bits, never refused, and cannot borrow an easy challenge from another range", async () => {
+    const t = setup(new MemoryStorage(), { REG_PER_RANGE: "4", REG_PER_BUCKET: "3", POW_BITS: "6", POW_BITS_MAX: "9", POW_STEP_REGS: "1000" });
+    let n = 0;
+    const reg = async (ip: string) => (await t.register(installId(++n), ip)).status;
+    expect((await t.challenge("10.7.1.1")).bits).toBe(6);
+    expect([await reg("10.7.1.1"), await reg("10.7.1.1"), await reg("10.7.2.1"), await reg("10.7.3.1")]).toEqual([200, 200, 200, 200]);
+    expect((await t.challenge("10.7.4.1")).bits).toBe(8);
+    expect((await t.challenge("10.8.1.1")).bits).toBe(6);
+
+    const easy = await t.challenge("10.8.1.1");
+    const borrowed = await t.call("/v1/register", { body: { v: 1, challenge: easy.challenge, nonce: solvePow(easy.challenge, installId(90), easy.bits) }, install: installId(90), ip: "10.7.4.1" });
+    expect([borrowed.status, (await json(borrowed)).error]).toEqual([400, "bad_pow"]);
+    expect(await reg("10.7.4.1")).toBe(200);
+    expect(await reg("10.8.1.1")).toBe(200);
+
+    expect((await t.challenge("2001:db8:1::1")).bits).toBe(6);
+    expect([await reg("2001:db8:1::1"), await reg("2001:db8:2::1"), await reg("2001:db8:3::1"), await reg("2001:db8:4::1")]).toEqual([200, 200, 200, 200]);
+    expect((await t.challenge("2001:db8:5::1")).bits).toBe(8);
+    expect((await t.challenge("2001:db8:100::1")).bits).toBe(6);
+    expect((await t.challenge("2001:db9::1")).bits).toBe(6);
+    t.clock.ms = Date.parse("2026-10-28T00:00:01Z");
+    expect((await t.challenge("10.7.9.1")).bits).toBe(6);
+  });
+
+  test("the extra bits for a busy range stop at POW_BITS_MAX", async () => {
+    const t = setup(new MemoryStorage(), { REG_PER_RANGE: "1", POW_BITS: "6", POW_BITS_MAX: "7", POW_STEP_REGS: "1000" });
+    await t.register(installId(1), "10.7.1.1");
+    expect((await t.challenge("10.7.2.1")).bits).toBe(7);
+  });
+
+  test("a replayed proof gets 409 and mints nothing", async () => {
+    const t = setup(new MemoryStorage());
+    const body = await t.registrationBody(INSTALL_A);
+    expect((await t.call("/v1/register", { body, install: INSTALL_A })).status).toBe(200);
+    const again = await t.call("/v1/register", { body, install: INSTALL_A });
+    expect(again.status).toBe(409);
+    expect((await json(again)).error).toBe("spent");
+    expect((await t.call("/v1/register", { body, install: INSTALL_B })).status).toBe(409);
+  });
+
+  test("two parallel uses of one challenge: exactly one passes", async () => {
+    const t = setup(new MemoryStorage());
+    const body = await t.registrationBody(INSTALL_A);
+    const results = await Promise.all([1, 2, 3].map(() => t.call("/v1/register", { body, install: INSTALL_A })));
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409, 409]);
+  });
+
+  test("a wrong proof, a proof made for another install and bad shapes are refused", async () => {
+    const t = setup(new MemoryStorage());
+    const ch = await t.challenge();
+    const meets = (install: string, n: number) => leadingZeroBits(createHash("sha256").update(`${ch.challenge}:${install}:${n}`).digest()) >= ch.bits;
+    const nonceWhere = (test: (n: number) => boolean) => {
+      for (let n = 0; ; n++) if (test(n)) return String(n);
+    };
+    const refused = async (body: unknown, install = INSTALL_A) => t.call("/v1/register", { body, install });
+
+    const wrong = await refused({ v: 1, challenge: ch.challenge, nonce: nonceWhere((n) => !meets(INSTALL_A, n)) });
+    expect(wrong.status).toBe(400);
+    expect((await json(wrong)).error).toBe("bad_pow");
+    const forOther = await refused({ v: 1, challenge: ch.challenge, nonce: nonceWhere((n) => meets(INSTALL_B, n) && !meets(INSTALL_A, n)) });
+    expect(forOther.status).toBe(400);
+    expect((await json(forOther)).error).toBe("bad_pow");
+
+    for (const bad of [{ v: 1, challenge: ch.challenge }, { v: 2, challenge: ch.challenge, nonce: "1" }, { v: 1, challenge: ch.challenge, nonce: "a b" }, { v: 1, challenge: 5, nonce: "1" }, { v: 1, challenge: ch.challenge, nonce: "1", extra: 1 }, []]) {
+      const res = await refused(bad);
+      expect(res.status).toBe(400);
+      expect((await json(res)).error).toBe("bad_request");
+    }
+    expect((await t.call("/v1/register", { body: { v: 1, challenge: ch.challenge, nonce: "1" }, install: null })).status).toBe(400);
+    expect((await refused({ v: 1, challenge: ch.challenge, nonce: solvePow(ch.challenge, INSTALL_A, ch.bits) })).status).toBe(200);
+  });
+
+  test("an expired challenge is refused", async () => {
+    const t = setup(new MemoryStorage());
+    const body = await t.registrationBody(INSTALL_A);
+    t.clock.ms += 601_000;
+    const res = await t.call("/v1/register", { body, install: INSTALL_A });
+    expect(res.status).toBe(400);
+    expect((await json(res)).error).toBe("bad_pow");
+  });
+
+  test("a challenge cannot be edited: bits, exp, spliced parts and wrong sizes are all refused", async () => {
+    const t = setup(new MemoryStorage());
+    const a = await t.challenge();
+    const b = await t.challenge();
+    const edit = (challenge: string, change: (body: Buffer) => void) => {
+      const body = Buffer.from(challenge.slice(0, 28), "base64url");
+      change(body);
+      return body.toString("base64url") + challenge.slice(28);
+    };
+    const tries: Record<string, string> = {
+      "lower bits": edit(a.challenge, (body) => (body[20] = 1)),
+      "later exp": edit(a.challenge, (body) => body.writeUInt32BE(body.readUInt32BE(16) + 86_400, 16)),
+      "b's body with a's mac": b.challenge.slice(0, 28) + a.challenge.slice(28),
+      "a's body with b's mac": a.challenge.slice(0, 28) + b.challenge.slice(28),
+      "no mac": a.challenge.slice(0, 28),
+      "body only, padded": a.challenge.slice(0, 28) + "A".repeat(43),
+      "longer": a.challenge + "A",
+      "empty": "",
+    };
+    for (const [name, challenge] of Object.entries(tries)) {
+      const res = await t.call("/v1/register", { body: { v: 1, challenge, nonce: solvePow(challenge, INSTALL_A, 1) }, install: INSTALL_A });
+      expect([name, res.status]).toEqual([name, 400]);
+      expect([name, (await json(res)).error]).toEqual([name, "bad_pow"]);
+    }
+    expect((await t.call("/v1/register", { body: { v: 1, challenge: a.challenge, nonce: solvePow(a.challenge, INSTALL_A, a.bits) }, install: INSTALL_A })).status).toBe(200);
+  });
+
+  test("a challenge from before a restart is refused, and a new one works", async () => {
+    const t = setup(new MemoryStorage());
+    const body = await t.registrationBody(INSTALL_A);
+    t.restart();
+    const res = await t.call("/v1/register", { body, install: INSTALL_A });
+    expect(res.status).toBe(400);
+    expect((await json(res)).error).toBe("bad_pow");
+    expect((await t.register(INSTALL_A)).status).toBe(200);
+  });
+
+  test("a pass made before a restart still works, since the pass secret is configuration", async () => {
+    const t = setup(new MemoryStorage());
+    const { pass } = await json(await t.register(INSTALL_A));
+    t.restart();
+    expect((await t.decide(t.payload(NIF_1, mixed), INSTALL_A, { pass })).status).toBe(200);
+  });
+});
+
+describe("abuse: passes", () => {
+  test("forged, foreign, future, edited, stale and malformed passes all get 401 bad_pass and cost nothing", async () => {
+    const store = new MemoryStorage();
+    const t = setup(store);
+    const real = t.passFor(INSTALL_A, 0);
+    const [, mac] = real.split(".");
+    const cases: Record<string, string> = {
+      "signed with another secret": signPass("another-secret-0123456789abcdef", INSTALL_A, "2026-10-17"),
+      "made for another install": t.passFor(INSTALL_B, 10),
+      "future since": signPass(TEST_PASS_SECRET, INSTALL_A, "2026-10-28"),
+      "edited since to look older": `2026-10-01.${mac}`,
+      "older than PASS_MAX_AGE_DAYS": signPass(TEST_PASS_SECRET, INSTALL_A, "2025-10-01"),
+      "no mac": "2026-10-17",
+      "empty": "",
+      "garbage": "garbage",
+      "three parts": `${real}.x`,
+      "bad date": signPass(TEST_PASS_SECRET, INSTALL_A, "yesterday"),
+    };
+    for (const [name, pass] of Object.entries(cases)) {
+      const res = await t.decide(t.payload(NIF_1, mixed), INSTALL_A, { pass });
+      expect([name, res.status]).toEqual([name, 401]);
+      const body = await json(res);
+      expect([name, body.error]).toEqual([name, "bad_pass"]);
+      expect(body.flags).toEqual({ decide: true, autofill: true, message: null });
+    }
+    expect(t.upstream.state.jevCalls).toHaveLength(0);
+    expect(t.upstream.state.nifCalls).toHaveLength(0);
+    expect(store.spend.size).toBe(0);
+    expect(store.installs.size).toBe(0);
+    expect((await t.decide(t.payload(NIF_1, mixed), INSTALL_A, { pass: real })).status).toBe(200);
+  });
+
+  test("the install ID is lowercased before the pass is checked", async () => {
+    const t = setup(new MemoryStorage());
+    expect((await t.decide(t.payload(NIF_1, mixed), INSTALL_A.toUpperCase(), { pass: t.passFor(INSTALL_A) })).status).toBe(200);
+  });
+});
+
+describe("abuse: budget pools", () => {
+  test("20 new passes on 5 buckets drain only the open pool; a known install keeps its pool, then both empty gives ask limited:budget", async () => {
+    const store = new MemoryStorage();
+    const t = setup(store, { DAILY_SPEND_EUR: "0.1" });
+
+    const outcomes: string[] = [];
+    for (let i = 1; i <= 20; i++) {
+      const res = await t.decide(t.payload(NIF_1, miss(i)), installId(i), { ip: `10.0.${i % 5}.9`, passAgeDays: 0 });
+      expect(res.status).toBe(200);
+      outcomes.push((await json(res)).limited ?? "answered");
+    }
+    expect(outcomes.filter((o) => o === "answered")).toHaveLength(4);
+    expect(outcomes.filter((o) => o === "budget")).toHaveLength(16);
+    expect(store.spend.get("2026-10-27|open")?.calls).toBe(4);
+    expect(store.spend.has("2026-10-27|known")).toBe(false);
+
+    for (let i = 21; i <= 26; i++) {
+      const body = await json(await t.decide(t.payload(NIF_1, miss(i)), INSTALL_A));
+      expect(body, `known install, request ${i}`).not.toHaveProperty("limited");
+      expect(body.code).toBe("C11");
+    }
+    expect(store.spend.get("2026-10-27|known")?.calls).toBe(6);
+
+    const both = await t.decide(t.payload(NIF_1, miss(27)), INSTALL_A);
+    expect(both.status).toBe(200);
+    expect(await json(both)).toMatchObject({ action: "ask", limited: "budget" });
+
+    const hit = await json(await t.decide(t.payload(NIF_1, miss(1)), installId(99), { pass: null }));
+    expect(hit).toMatchObject({ cached: true, code: "C11" });
+    expect(t.upstream.state.jevCalls).toHaveLength(10);
+  });
+
+  test("a known install spends its own pool first and then the open one", async () => {
+    const store = new MemoryStorage();
+    const t = setup(store, { DAILY_SPEND_EUR: "0.05" });
+    for (let i = 1; i <= 5; i++) expect(await json(await t.decide(t.payload(NIF_1, miss(i)), INSTALL_A))).not.toHaveProperty("limited");
+    expect(store.spend.get("2026-10-27|known")?.calls).toBe(3);
+    expect(store.spend.get("2026-10-27|open")?.calls).toBe(2);
+    expect(await json(await t.decide(t.payload(NIF_1, miss(6)), INSTALL_A))).toMatchObject({ limited: "budget" });
+  });
+
+  test("per-install and per-bucket miss caps give limited:install and limited:network", async () => {
+    const t = setup(new MemoryStorage(), { MISSES_NEW_INSTALL: "2", MISSES_KNOWN_INSTALL: "3", MISSES_PER_BUCKET: "5" });
+    const run = async (install: string, from: number, count: number, opts: object) => {
+      const out: string[] = [];
+      for (let i = from; i < from + count; i++) out.push((await json(await t.decide(t.payload(NIF_1, miss(i)), install, opts))).limited ?? "answered");
+      return out;
+    };
+    expect(await run(installId(1), 1, 3, { ip: "10.9.0.1", passAgeDays: 0 })).toEqual(["answered", "answered", "install"]);
+    expect(await run(installId(2), 4, 4, { ip: "10.9.1.1" })).toEqual(["answered", "answered", "answered", "install"]);
+    expect(await run(installId(3), 8, 2, { ip: "10.9.0.1" })).toEqual(["answered", "answered"]);
+    expect(await run(installId(4), 10, 2, { ip: "10.9.0.1" })).toEqual(["answered", "network"]);
+  });
+});
+
+describe("abuse: nif.pt queue lanes", () => {
+  test("1,000 valid NIFs from new installs on 20 buckets keep the new lane at 50 or fewer, and a known install still goes first", async () => {
+    const store = new MemoryStorage();
+    const t = setup(store);
+    const reasons = new Set<string>();
+    let widest = 0;
+    let k = 0;
+    for (let n = 1; n <= 100; n++) {
+      for (let j = 0; j < 10; j++) {
+        t.clock.ms += 1000;
+        const body = await json(await t.decide(t.payload(nifWith(String(60_000_000 + k++))), installId(n), { ip: `10.1.${n % 20}.1`, passAgeDays: 0 }));
+        if (body.limited) reasons.add(body.limited);
+        widest = Math.max(widest, [...store.queue.values()].filter((job) => job.lane === "new").length);
+      }
+    }
+    expect(widest).toBeGreaterThan(0);
+    expect(widest).toBeLessThanOrEqual(50);
+    expect([...reasons].sort()).toEqual(["network", "queue"]);
+    expect(t.upstream.state.nifCalls.length).toBeLessThanOrEqual(30);
+    expect([...store.queue.values()].some((job) => job.lane === "new")).toBe(true);
+
+    t.clock.ms += 7_200_000;
+    const wanted = nifWith("77000001");
+    const body = await json(await t.decide(t.payload(wanted), INSTALL_A, { ip: "192.0.2.50" }));
+    expect(body.limited).toBeUndefined();
+    expect(t.upstream.state.nifCalls.at(-1)).toBe(wanted);
+  });
+
+  test("a known install's NIF is queued in the known lane even when the new lane is full", async () => {
+    const store = new MemoryStorage();
+    const t = setup(store, { NIF_QUEUE_NEW: "1", NIFPT_KEY: "" });
+    const first = await json(await t.decide(t.payload(NIF_1), installId(1), { passAgeDays: 0 }));
+    const second = await json(await t.decide(t.payload(NIF_2), installId(2), { passAgeDays: 0 }));
+    expect(first).toMatchObject({ caeKnown: false });
+    expect(second).toMatchObject({ limited: "queue" });
+    const known = await json(await t.decide(t.payload(NIF_2), INSTALL_A));
+    expect(known).toMatchObject({ caeKnown: false });
+    expect([...store.queue.values()].map((j) => [j.nif, j.lane])).toEqual([[NIF_1, "new"], [NIF_2, "known"]]);
+    const raised = await json(await t.decide(t.payload(NIF_1), INSTALL_A));
+    expect(raised.caeKnown).toBe(false);
+    expect(store.queue.get(NIF_1)?.lane).toBe("known");
+  });
+
+  test("per-install NIF caps are separate for new and known installs", async () => {
+    const t = setup(new MemoryStorage(), { NIFPT_KEY: "", NIF_ENQ_NEW_INSTALL: "2", NIF_ENQ_KNOWN_INSTALL: "3", NIF_ENQ_PER_BUCKET: "100" });
+    const run = async (install: string, base: number, n: number, opts: object) => {
+      const out: string[] = [];
+      for (let i = 0; i < n; i++) out.push((await json(await t.decide(t.payload(nifWith(String(base + i))), install, opts))).limited ?? "queued");
+      return out;
+    };
+    expect(await run(installId(1), 61_000_000, 3, { passAgeDays: 0 })).toEqual(["queued", "queued", "install"]);
+    expect(await run(installId(2), 61_000_100, 4, {})).toEqual(["queued", "queued", "queued", "install"]);
+  });
+
+  test("an install re-asking a NIF that is already queued is not charged again", async () => {
+    const t = setup(new MemoryStorage(), { NIFPT_KEY: "", NIF_ENQ_NEW_INSTALL: "1" });
+    for (let i = 0; i < 4; i++) expect(await json(await t.decide(t.payload(NIF_1), installId(1), { passAgeDays: 0 }))).toMatchObject({ caeKnown: false });
+  });
+});
+
+describe("abuse: network buckets", () => {
+  test("IPv4 /24, IPv6 /48, mapped addresses and the unknown bucket", () => {
+    const t = setup(new MemoryStorage());
+    const g = t.app.guard;
+    expect(g.bucketOf("203.0.113.5")).toBe(g.bucketOf("203.0.113.200"));
+    expect(g.bucketOf("203.0.113.5")).not.toBe(g.bucketOf("203.0.114.5"));
+    expect(g.bucketOf("::ffff:203.0.113.9")).toBe(g.bucketOf("203.0.113.5"));
+    expect(g.bucketOf("2001:db8:abcd:1::1")).toBe(g.bucketOf("2001:0db8:abcd:ffff:1234:5678:9abc:def0"));
+    expect(g.bucketOf("2001:db8:abcd:1::1")).not.toBe(g.bucketOf("2001:db8:abce:1::1"));
+    expect(g.bucketOf("2001:db8:abcd:1::1%eth0")).toBe(g.bucketOf("2001:db8:abcd:2::1"));
+    expect(g.bucketOf("2001:db8:abcd::1")).toBe(g.bucketOf("2001:db8:abcd:0:0:0:0:1"));
+    const unknown = g.bucketOf(null);
+    for (const junk of ["", "not-an-ip", "999.1.1.1", "1.2.3", "2001:db8::zz"]) expect(g.bucketOf(junk), junk).toBe(unknown);
+    expect(g.bucketOf("203.0.113.5")).not.toBe(unknown);
+  });
+
+  test("the prefix lengths come from the configuration", () => {
+    const t = setup(new MemoryStorage(), { IPV4_PREFIX: "16", IPV6_PREFIX: "32" });
+    const g = t.app.guard;
+    expect(g.bucketOf("203.0.1.5")).toBe(g.bucketOf("203.0.200.5"));
+    expect(g.bucketOf("2001:db8:1::1")).toBe(g.bucketOf("2001:db8:ffff::1"));
+  });
+
+  test("addresses in one IPv6 /48 share the registration cap", async () => {
+    const t = setup(new MemoryStorage());
+    for (let i = 1; i <= 3; i++) expect((await t.register(installId(i), `2001:db8:abcd:${i}::1`)).status).toBe(200);
+    expect((await json(await t.register(installId(4), "2001:db8:abcd:9::1"))).error).toBe("register_cap");
+    expect((await t.register(installId(5), "2001:db8:abce:1::1")).status).toBe(200);
+  });
+
+  test("a missing Fly-Client-IP lands in one small shared bucket", async () => {
+    const t = setup(new MemoryStorage(), { MISSES_PER_BUCKET: "2" });
+    const out: string[] = [];
+    for (let i = 1; i <= 4; i++) out.push((await json(await t.decide(t.payload(NIF_1, miss(i)), installId(i), { ip: null }))).limited ?? "answered");
+    expect(out).toEqual(["answered", "answered", "network", "network"]);
+    expect(await json(await t.decide(t.payload(NIF_1, miss(9)), installId(9), { ip: "192.0.2.1" }))).not.toHaveProperty("limited");
+  });
+
+  test("a burst from one bucket gets 429 rate_limited with a short Retry-After; other buckets and later seconds are fine", async () => {
+    const t = setup(new MemoryStorage());
+    for (let i = 0; i < 40; i++) expect((await t.decide(t.payload(NIF_1, mixed))).status).toBe(200);
+    const over = await t.decide(t.payload(NIF_1, mixed));
+    expect(over.status).toBe(429);
+    expect(await json(over)).toMatchObject({ error: "rate_limited", flags: { decide: true } });
+    expect(over.headers.get("retry-after")).toBe("1");
+    expect((await t.decide(t.payload(NIF_1, mixed), INSTALL_A, { ip: "192.0.2.1" })).status).toBe(200);
+    expect((await t.call("/v1/flags")).status).toBe(200);
+    t.clock.ms += 1000;
+    expect((await t.decide(t.payload(NIF_1, mixed))).status).toBe(200);
+  });
+
+  test("a bucket that passes REQS_PER_BUCKET_DAY is held off until midnight", async () => {
+    const t = setup(new MemoryStorage(), { REQS_PER_BUCKET_DAY: "3" });
+    for (let i = 0; i < 3; i++) expect((await t.decide(t.payload(NIF_1, mixed))).status).toBe(200);
+    expect((await t.decide(t.payload(NIF_1, mixed))).status).toBe(429);
+    t.clock.ms = Date.parse("2026-10-28T00:00:01Z");
+    expect((await t.decide(t.payload(NIF_1, mixed))).status).toBe(200);
+  });
+
+  test("events are capped per bucket per day and add no field", async () => {
+    const store = new MemoryStorage();
+    const t = setup(store, { EVENTS_PER_BUCKET: "2" });
+    const send = (ip: string) => t.call("/v1/events", { body: { v: 1, day: "2026-10-26", counts: { runs_started: 1 } }, ip });
+    expect((await send("192.0.2.1")).status).toBe(200);
+    expect((await send("192.0.2.2")).status).toBe(200);
+    const over = await send("192.0.2.3");
+    expect(over.status).toBe(429);
+    expect((await json(over)).error).toBe("rate_limited");
+    expect((await send("198.51.100.1")).status).toBe(200);
+    expect(store.events.get("2026-10-26|runs_started")).toBe(3);
+  });
+
+  test("callers without a pass draw on a small allowance of their own and leave the real counters alone", async () => {
+    const t = setup(new MemoryStorage(), { ANON_REQS_PER_BUCKET_DAY: "3", REQS_PER_BUCKET_DAY: "5" });
+    const anon = [];
+    for (let i = 0; i < 6; i++) anon.push((await t.decide(t.payload(NIF_1, mixed), installId(i + 1), { pass: null })).status);
+    expect(anon).toEqual([200, 200, 200, 429, 429, 429]);
+    for (let i = 0; i < 5; i++) expect((await t.decide(t.payload(NIF_1, mixed))).status).toBe(200);
+    expect((await t.decide(t.payload(NIF_1, mixed))).status).toBe(429);
+  });
+
+  test("a bad pass is metered on the anon allowance only, never on a real bucket", async () => {
+    const t = setup(new MemoryStorage(), { ANON_REQS_PER_BUCKET_DAY: "3", REQS_PER_BUCKET_DAY: "3" });
+    const codes = [];
+    for (let i = 0; i < 6; i++) codes.push((await t.decide(t.payload(NIF_1, mixed), INSTALL_A, { pass: "forged" })).status);
+    expect(codes).toEqual([401, 401, 401, 429, 429, 429]);
+    expect(t.app.guard.snapshot().buckets).toHaveLength(0);
+    expect(t.app.guard.snapshot().anon).toHaveLength(1);
+    expect((await t.decide(t.payload(NIF_1, mixed))).status).toBe(200);
+  });
+
+  test("junk register bodies are free; a verified proof is counted on its own counter, not on the anon allowance events draw on", async () => {
+    const t = setup(new MemoryStorage(), { ANON_REQS_PER_BUCKET_DAY: "2" });
+    for (let i = 0; i < 20; i++) {
+      expect((await t.call("/v1/register", { body: { v: 1, challenge: "x".repeat(71), nonce: "1" }, install: installId(i + 1), ip: `10.4.${i}.1` })).status).toBe(400);
+      expect((await t.call("/v1/register", { body: { v: 1, challenge: "x", nonce: "1" }, install: installId(i + 1) })).status).toBe(400);
+    }
+    expect(t.app.guard.snapshot().anon).toHaveLength(0);
+    expect(t.app.guard.snapshot().buckets).toHaveLength(0);
+    expect((await t.register(installId(50))).status).toBe(200);
+    expect(t.app.guard.snapshot().anon).toHaveLength(0);
+    expect(t.app.guard.snapshot().buckets).toHaveLength(1);
+  });
+
+  test("events that drain the anon allowance of a bucket do not stop a registration with a valid proof", async () => {
+    const t = setup(new MemoryStorage(), { ANON_REQS_PER_BUCKET_DAY: "3", EVENTS_PER_BUCKET: "100" });
+    const send = () => t.call("/v1/events", { body: { v: 1, day: "2026-10-26", counts: { runs_started: 1 } } });
+    expect([(await send()).status, (await send()).status, (await send()).status, (await send()).status]).toEqual([200, 200, 200, 429]);
+    expect((await t.register(installId(1))).status).toBe(200);
+  });
+
+  test("registration attempts with a valid proof have their own daily counter per bucket", async () => {
+    const t = setup(new MemoryStorage(), { REG_ATTEMPTS_PER_BUCKET: "2", REG_PER_BUCKET: "1" });
+    const results = [];
+    for (let i = 1; i <= 4; i++) {
+      const res = await t.register(installId(i));
+      results.push([res.status, (await json(res)).error]);
+    }
+    expect(results).toEqual([[200, undefined], [429, "register_cap"], [429, "rate_limited"], [429, "rate_limited"]]);
+    expect((await t.register(installId(9), "192.0.2.99")).status).toBe(200);
+    t.clock.ms = Date.parse("2026-10-28T00:00:01Z");
+    expect((await t.register(installId(10))).status).toBe(200);
+  });
+
+  test("/v1/challenge is stateless: thousands from distinct networks create no bucket and are never rate limited", async () => {
+    const t = setup(new MemoryStorage());
+    for (let i = 0; i < 3000; i++) expect((await t.call("/v1/challenge", { ip: `10.${i >> 8}.${i & 255}.1` })).status).toBe(200);
+    for (let i = 0; i < 100; i++) expect((await t.call("/v1/challenge")).status).toBe(200);
+    const snap = t.app.guard.snapshot();
+    expect([snap.buckets.length, snap.anon.length, snap.installs.length]).toEqual([0, 0, 0]);
+    expect((await t.decide(t.payload(NIF_1, mixed), INSTALL_A, { ip: "10.0.5.9" })).status).toBe(200);
+  });
+
+  test("a full table drops a barely-used entry, never a busy one", () => {
+    const t = setup(new MemoryStorage(), { REQS_PER_BUCKET_DAY: "6" });
+    const g = new Guard(t.config, () => t.clock.ms, 3);
+    const busy = g.bucketOf("1.1.1.1");
+    for (let i = 0; i < 6; i++) expect(g.take(busy, false)).toBeNull();
+    const idle = ["2.2.2.1", "3.3.3.1"].map((ip) => g.bucketOf(ip));
+    for (const code of idle) g.take(code, false);
+    g.take(g.bucketOf("4.4.4.1"), false);
+    const keys = g.snapshot().buckets;
+    expect(keys).toContain(busy);
+    expect(idle.filter((code) => keys.includes(code))).toHaveLength(1);
+    expect(keys).toHaveLength(3);
+    expect(g.take(busy, false)).toBe(60);
+  });
+
+  test("when every entry is busy, new networks spread over at most 1,024 overflow entries, never one shared bucket", () => {
+    const t = setup(new MemoryStorage(), { REQS_PER_BUCKET_DAY: "100" });
+    const g = new Guard(t.config, () => t.clock.ms, 2);
+    for (const ip of ["1.1.1.1", "2.2.2.1"]) for (let i = 0; i < 5; i++) g.take(g.bucketOf(ip), false);
+    for (let i = 0; i < 5000; i++) g.take(g.bucketOf(`10.${i >> 8}.${i & 255}.1`), false);
+    const keys = g.snapshot().buckets;
+    const overflow = keys.filter((k) => k.startsWith("ovf"));
+    expect(keys.length - overflow.length).toBe(2);
+    expect(overflow.length).toBeGreaterThan(500);
+    expect(overflow.length).toBeLessThanOrEqual(1024);
+  });
+
+  test("an anonymous flood from thousands of networks cannot evict a real install's counters", () => {
+    const t = setup(new MemoryStorage(), { REQS_PER_BUCKET_DAY: "5" });
+    const g = new Guard(t.config, () => t.clock.ms, 4);
+    const real = g.bucketOf("1.1.1.1");
+    for (let i = 0; i < 5; i++) expect(g.take(real, false)).toBeNull();
+    for (let i = 0; i < 5000; i++) g.take(g.bucketOf(`10.${i >> 8}.${i & 255}.1`), true);
+    expect(g.snapshot().buckets).toEqual([real]);
+    expect(g.take(real, false)).toBe(60);
+  });
+});
+
+describe("abuse: nothing about the network is kept", () => {
+  test("day rollover changes the salt and empties the counters", async () => {
+    const t = setup(new MemoryStorage(), { MISSES_PER_BUCKET: "1" });
+    expect(await json(await t.decide(t.payload(NIF_1, miss(1)), installId(1)))).not.toHaveProperty("limited");
+    expect(await json(await t.decide(t.payload(NIF_1, miss(2)), installId(2)))).toMatchObject({ limited: "network" });
+    const before = t.app.guard.snapshot();
+    expect(before.buckets).toHaveLength(1);
+    expect(before.installs.length).toBeGreaterThan(0);
+
+    t.clock.ms = Date.parse("2026-10-28T00:00:05Z");
+    expect(await json(await t.decide(t.payload(NIF_1, miss(3)), installId(3)))).not.toHaveProperty("limited");
+    const after = t.app.guard.snapshot();
+    expect(after.salt).not.toBe(before.salt);
+    expect(after.day).toBe("2026-10-28");
+    expect(after.buckets).toHaveLength(1);
+    expect(after.buckets[0]).not.toBe(before.buckets[0]);
+    expect(after.installs).toHaveLength(1);
+  });
+
+  test("a dump of the memory store and of the guard holds no IP, no prefix and no raw install ID", async () => {
+    const store = new MemoryStorage();
+    const t = setup(store);
+    const ips = ["203.0.113.77", "2001:db8:aaaa:bbbb::1", "198.51.100.23", "::ffff:192.0.2.55"];
+    for (const [i, ip] of ips.entries()) {
+      await t.register(installId(i + 1), ip);
+      await t.decide(t.payload(NIF_1, miss(i + 1)), installId(i + 1), { ip });
+      await t.decide(t.payload(NIF_2, miss(i + 1)), installId(i + 1), { ip, pass: null });
+      await t.call("/v1/events", { body: { v: 1, day: "2026-10-26", counts: { runs_started: 1 } }, ip });
+    }
+    const dump = dumpOf(store) + JSON.stringify(t.app.guard.snapshot());
+    expect(dump.length).toBeGreaterThan(200);
+    const needles = ["203.0.113", "2001:db8", "2001:0db8", "aaaa:bbbb", "198.51.100", "192.0.2", "cb0071", "c6336417", "20010db8", "c0000237"];
+    for (const needle of needles) expect(dump.toLowerCase(), needle).not.toContain(needle.toLowerCase());
+    for (let i = 1; i <= ips.length; i++) expect(dump).not.toContain(installId(i));
+    expect(dump).not.toContain("Fly-Client-IP");
+  });
+});
+
+describe("abuse: the extension client against the real proxy", () => {
+  test("registerInstall and postDecide from extension/lib work end to end, with and without the pass", async () => {
+    const store = new MemoryStorage();
+    const t = setup(store);
+    const fetchFn = ((url: string, init: any = {}) => t.app(new Request(url, { ...init, headers: { ...init.headers, Origin: ORIGIN, "Fly-Client-IP": "192.0.2.10" } }))) as typeof fetch;
+    const base = { baseUrl: "https://proxy.test", installId: INSTALL_B, fetchFn };
+
+    const reg: any = await (client.registerInstall as (a: any) => Promise<any>)(base);
+    expect(reg).toMatchObject({ ok: true, since: "2026-10-27" });
+
+    const withPass: any = await (client.postDecide as (a: any) => Promise<any>)({ ...base, pass: reg.pass, payload: t.payload(NIF_1, mixed) });
+    expect(withPass).toMatchObject({ ok: true, code: "C11", cached: false });
+
+    const anonHit: any = await (client.postDecide as (a: any) => Promise<any>)({ ...base, payload: t.payload(NIF_1, mixed) });
+    expect(anonHit).toMatchObject({ ok: true, cached: true });
+    const anonMiss: any = await (client.postDecide as (a: any) => Promise<any>)({ ...base, payload: t.payload(NIF_1, miss(7)) });
+    expect(anonMiss).toMatchObject({ ok: false, reason: "limited_pass", limited: "pass" });
+    const forged: any = await (client.postDecide as (a: any) => Promise<any>)({ ...base, pass: signPass("another-secret-0123456789abcdef", INSTALL_B, "2026-10-27"), payload: t.payload(NIF_1, mixed) });
+    expect(forged).toMatchObject({ ok: false, reason: "bad_pass" });
+    expect(t.upstream.state.jevCalls).toHaveLength(1);
+  });
+});
+
+const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+// Same 32 bytes, different last character: the last base64url character of a 32-byte value carries two unused bits.
+const respelled = (text: string) => text.slice(0, -1) + B64[B64.indexOf(text.slice(-1)) + 1];
+
+describe("abuse: review fixes", () => {
+  test("registration is a soft cap: the proof of work gets harder as the day's registrations grow, and challenges two levels behind are refused", async () => {
+    const t = setup(new MemoryStorage(), { POW_BITS: "8", POW_BITS_MAX: "10", POW_STEP_REGS: "2", REG_PER_BUCKET: "50", REG_GLOBAL_DAY: "100" });
+    const early = await t.challenge();
+    expect(early.bits).toBe(8);
+    for (let i = 1; i <= 2; i++) expect((await t.register(installId(i))).status).toBe(200);
+    const mid = await t.challenge();
+    expect(mid.bits).toBe(9);
+    expect((await t.register(installId(3))).status).toBe(200);
+    expect((await t.register(installId(4))).status).toBe(200);
+    expect((await t.challenge()).bits).toBe(10);
+
+    const oneBehind = await t.call("/v1/register", { body: { v: 1, challenge: mid.challenge, nonce: solvePow(mid.challenge, installId(9), mid.bits) }, install: installId(9) });
+    expect(oneBehind.status).toBe(200);
+    const twoBehind = await t.call("/v1/register", { body: { v: 1, challenge: early.challenge, nonce: solvePow(early.challenge, installId(8), early.bits) }, install: installId(8) });
+    expect([twoBehind.status, (await json(twoBehind)).error]).toEqual([400, "bad_pow"]);
+    t.clock.ms = Date.parse("2026-10-28T00:00:01Z");
+    expect((await t.challenge()).bits).toBe(8);
+  });
+
+  test("the extension client solves whatever bits the challenge asks for, up to its limit", async () => {
+    const t = setup(new MemoryStorage(), { POW_BITS: "9" });
+    const fetchFn = ((url: string, init: any = {}) => t.app(new Request(url, { ...init, headers: { ...init.headers, Origin: ORIGIN } }))) as typeof fetch;
+    const reg = await (client.registerInstall as (a: any) => Promise<any>)({ baseUrl: "https://proxy.test", installId: INSTALL_B, fetchFn });
+    expect(reg.ok).toBe(true);
+  });
+
+  test("the extension asks again with a fresh challenge when the difficulty rose during the solve", async () => {
+    let challenges = 0;
+    const fetchFn = (async (url: string, init: any = {}) => {
+      if (url.endsWith("/v1/challenge")) {
+        challenges++;
+        return Response.json({ v: 1, challenge: "c".repeat(71), bits: 1, exp: 1 });
+      }
+      if (challenges === 1) return Response.json({ error: "bad_pow" }, { status: 400 });
+      return Response.json({ pass: "2026-10-27." + "a".repeat(43), since: "2026-10-27" });
+    }) as typeof fetch;
+    const first: any = await (client.registerInstall as (a: any) => Promise<any>)({ baseUrl: "https://p.test", installId: INSTALL_A, fetchFn });
+    expect(first.ok).toBe(true);
+    expect(challenges).toBe(2);
+
+    challenges = 0;
+    const alwaysBad = (async (url: string) => (url.endsWith("/v1/challenge") ? (challenges++, Response.json({ v: 1, challenge: "c".repeat(71), bits: 1, exp: 1 })) : Response.json({ error: "bad_pow" }, { status: 400 }))) as typeof fetch;
+    const failed: any = await (client.registerInstall as (a: any) => Promise<any>)({ baseUrl: "https://p.test", installId: INSTALL_A, fetchFn: alwaysBad });
+    expect(failed).toMatchObject({ ok: false, reason: "bad_pow" });
+    expect(challenges).toBe(2);
+  });
+
+  test("random-sample eviction: busy entries planted at the head cannot stop idle ones from being replaced", () => {
+    const t = setup(new MemoryStorage(), { REQS_PER_BUCKET_DAY: "100" });
+    const g = new Guard(t.config, () => t.clock.ms, 1000);
+    const busy = [];
+    for (let i = 0; i < 64; i++) {
+      const code = g.bucketOf(`10.0.${i}.1`);
+      busy.push(code);
+      for (let j = 0; j < 5; j++) g.take(code, false);
+    }
+    for (let i = 0; i < 936; i++) g.take(g.bucketOf(`10.${1 + (i >> 8)}.${i & 255}.1`), false);
+    for (let i = 0; i < 3000; i++) g.take(g.bucketOf(`11.${i >> 8}.${i & 255}.1`), false);
+    const keys = g.snapshot().buckets;
+    expect(keys.filter((k) => k.startsWith("ovf"))).toHaveLength(0);
+    expect(keys.length).toBeLessThanOrEqual(1000);
+    for (const code of busy) expect(keys).toContain(code);
+  });
+
+  test("a signed value respelled in another base64url form is refused", async () => {
+    const t = setup(new MemoryStorage());
+    const ch = await t.challenge();
+    expect(respelled(ch.challenge)).not.toBe(ch.challenge);
+    const res = await t.call("/v1/register", { body: { v: 1, challenge: respelled(ch.challenge), nonce: solvePow(respelled(ch.challenge), INSTALL_A, ch.bits) }, install: INSTALL_A });
+    expect([res.status, (await json(res)).error]).toEqual([400, "bad_pow"]);
+
+    const pass = t.passFor(INSTALL_A);
+    expect((await t.decide(t.payload(NIF_1, mixed), INSTALL_A, { pass })).status).toBe(200);
+    expect((await t.decide(t.payload(NIF_1, mixed), INSTALL_A, { pass: respelled(pass) })).status).toBe(401);
+    expect((await t.decide(t.payload(NIF_1, mixed), INSTALL_A, { pass: pass + "A" })).status).toBe(401);
+  });
+
+  test("a known install does not inherit a new install's empty-pool answer from a job in flight", async () => {
+    const store = new MemoryStorage();
+    store.merchants.set(NIF_1, { name: "Gym", caes: ["93130"], activity: "Gym" });
+    const t = setup(store, { DAILY_SPEND_EUR: "0.1" });
+    store.spend.set("2026-10-27|open", { calls: 4, cost: 0.04 });
+    const reserve = store.reserveSpend.bind(store);
+    store.reserveSpend = async (...args) => (await new Promise((r) => setTimeout(r, 20)), reserve(...args));
+    const [fresh, known] = await Promise.all([
+      t.decide(t.payload(NIF_1, mixed), installId(1), { passAgeDays: 0 }),
+      t.decide(t.payload(NIF_1, mixed), INSTALL_A),
+    ]);
+    expect(await json(fresh)).toMatchObject({ limited: "budget" });
+    expect(await json(known)).toMatchObject({ code: "C11", cached: false });
+  });
+
+  test("a miss that ended in limited:budget is given back, so it does not turn into limited:install", async () => {
+    const store = new MemoryStorage();
+    store.merchants.set(NIF_1, { name: "Gym", caes: ["93130"], activity: "Gym" });
+    const t = setup(store, { DAILY_SPEND_EUR: "0.1", MISSES_NEW_INSTALL: "2", MISSES_PER_BUCKET: "2" });
+    store.spend.set("2026-10-27|open", { calls: 4, cost: 0.04 });
+    store.spend.set("2026-10-27|known", { calls: 6, cost: 0.06 });
+    for (let i = 1; i <= 6; i++) {
+      expect((await json(await t.decide(t.payload(NIF_1, miss(i)), installId(1), { passAgeDays: 0 }))).limited).toBe("budget");
+    }
+    store.spend.clear();
+    expect(await json(await t.decide(t.payload(NIF_1, miss(7)), installId(1), { passAgeDays: 0 }))).not.toHaveProperty("limited");
+  });
+
+  test("events: one network bucket cannot add more than 200,000 to the totals in a day", () => {
+    const t = setup(new MemoryStorage());
+    expect(EVENT_MAX * EVENT_KEYS.length * t.config.eventsPerBucket).toBeLessThanOrEqual(200_000);
+    expect(EVENT_MAX).toBeGreaterThanOrEqual(500);
+  });
+
+  test("the day rolls at 00:00 UTC by timer, with no request, and the timer does not keep the process alive", async () => {
+    const t = setup(new MemoryStorage());
+    const g = new Guard(t.config, () => t.clock.ms);
+    g.take(g.bucketOf("1.1.1.1"), false);
+    g.take(g.bucketOf("2.2.2.2"), true);
+    g.takeMiss(g.bucketOf("1.1.1.1"), g.installKey(INSTALL_A), "known");
+    const before = g.snapshot();
+    expect([before.buckets.length, before.anon.length, before.installs.length]).toEqual([1, 1, 1]);
+
+    const timer = g.startTimer(5);
+    expect(timer.hasRef()).toBe(false);
+    t.clock.ms = Date.parse("2026-10-28T00:00:01Z");
+    await new Promise((r) => setTimeout(r, 60));
+    clearInterval(timer);
+    const after = g.snapshot();
+    expect(after.day).toBe("2026-10-28");
+    expect(after.salt).not.toBe(before.salt);
+    expect([after.buckets.length, after.anon.length, after.installs.length]).toEqual([0, 0, 0]);
   });
 });

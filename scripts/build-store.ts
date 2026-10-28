@@ -14,6 +14,7 @@ export const ALLOWLIST: (string | RegExp)[] = [
   "options.js",
   "lib/logic.js",
   "lib/proxy.js",
+  "lib/pow.js",
   "lib/events.js",
   "lib/messages.js",
   "lib/pagecheck.js",

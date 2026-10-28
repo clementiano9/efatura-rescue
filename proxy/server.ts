@@ -21,6 +21,7 @@ if (!config.openrouterKey) fatal("OPENROUTER_KEY is required");
 
 const storage = PostgresStorage.connect(databaseUrl);
 const app = createApp({ storage, config });
+app.guard.startTimer();
 const nifWorker = new NifService(storage, config, fetch, Date.now);
 
 const port = Number(process.env.PORT ?? 8080);

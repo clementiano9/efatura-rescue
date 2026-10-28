@@ -1,6 +1,9 @@
 import { SQL } from "bun";
 import { randomBytes } from "node:crypto";
-import { DEFAULT_FLAGS, JEV_KEEP_DAYS, MERCHANT_KEEP_MONTHS, cleanMessage, waitSeconds, type Flags, type JevAnswers, type Merchant, type NifLimits, type Storage } from "./storage.ts";
+import { DEFAULT_FLAGS, JEV_KEEP_DAYS, MERCHANT_KEEP_MONTHS, cleanMessage, laneLimits, waitSeconds, type Flags, type JevAnswers, type Lane, type Merchant, type NifLimits, type Pool, type Storage } from "./storage.ts";
+
+// Serialises queue inserts so the lane cap holds under concurrent requests.
+const QUEUE_LOCK = "7301";
 
 const asJson = (v: unknown) => (typeof v === "string" ? JSON.parse(v) : v);
 
@@ -36,24 +39,29 @@ export class PostgresStorage implements Storage {
     });
   }
 
-  async enqueueNif(nif: string, at: Date, maxQueue: number) {
-    await this.sql`
-      insert into nif_queue (nif, enqueued_at, next_attempt_at)
-      select ${nif}::text, ${at}::timestamptz, ${at}::timestamptz
-      where (select count(*) from nif_queue) < ${maxQueue}::int
-      on conflict (nif) do nothing`;
+  async enqueueNif(nif: string, at: Date, lane: Lane, maxInLane: number) {
+    await this.sql.begin(async (tx) => {
+      await tx`select pg_advisory_xact_lock(${QUEUE_LOCK}::bigint)`;
+      if (lane === "known") await tx`update nif_queue set lane = 'known' where nif = ${nif} and lane <> 'known'`;
+      await tx`
+        insert into nif_queue (nif, enqueued_at, next_attempt_at, lane)
+        select ${nif}::text, ${at}::timestamptz, ${at}::timestamptz, ${lane}::text
+        where (select count(*) from nif_queue where lane = ${lane}::text) < ${maxInLane}::int
+        on conflict (nif) do nothing`;
+    });
     return (await this.queuePosition(nif)) !== null;
   }
 
   async queuePosition(nif: string) {
     const [row] = await this.sql`
-      select (select count(*) from nif_queue o where (o.enqueued_at, o.nif) < (q.enqueued_at, q.nif))::int + 1 as pos
+      select (select count(*) from nif_queue o
+        where ((o.lane <> 'known')::int, o.enqueued_at, o.nif) < ((q.lane <> 'known')::int, q.enqueued_at, q.nif))::int + 1 as pos
       from nif_queue q where q.nif = ${nif}`;
     return row ? Number(row.pos) : null;
   }
 
-  async nextNifJob(at: Date) {
-    const [row] = await this.sql`select nif from nif_queue where next_attempt_at <= ${at}::timestamptz order by enqueued_at, nif limit 1`;
+  async nextNifJob(at: Date, lane: Lane) {
+    const [row] = await this.sql`select nif from nif_queue where lane = ${lane}::text and next_attempt_at <= ${at}::timestamptz order by enqueued_at, nif limit 1`;
     return row ? (row.nif as string) : null;
   }
 
@@ -62,7 +70,8 @@ export class PostgresStorage implements Storage {
     await this.sql`delete from nif_queue where nif = ${nif} and attempts >= ${maxAttempts}::int`;
   }
 
-  async reserveNifSlot(at: Date, l: NifLimits) {
+  async reserveNifSlot(at: Date, limits: NifLimits, lane: Lane) {
+    const l = laneLimits(limits, lane);
     const rows = await this.sql`
       insert into nif_calls (at)
       select ${at}::timestamptz
@@ -74,9 +83,9 @@ export class PostgresStorage implements Storage {
     return rows.length === 1;
   }
 
-  async nifWaitSeconds(at: Date, l: NifLimits) {
+  async nifWaitSeconds(at: Date, limits: NifLimits, lane: Lane = "known") {
     const rows = await this.sql`select at from nif_calls where at > ${at}::timestamptz - interval '1 day'`;
-    return waitSeconds(rows.map((r: { at: Date }) => new Date(r.at).getTime()), at.getTime(), l);
+    return waitSeconds(rows.map((r: { at: Date }) => new Date(r.at).getTime()), at.getTime(), laneLimits(limits, lane));
   }
 
   async getJev(hash: string, notBefore: Date): Promise<JevAnswers | null> {
@@ -104,13 +113,13 @@ export class PostgresStorage implements Storage {
     return Number(row.count);
   }
 
-  async reserveSpend(day: string, costEur: number, capEur: number) {
+  async reserveSpend(day: string, costEur: number, capEur: number, pool: Pool) {
     const cost = String(costEur);
     const cap = String(capEur);
     const rows = await this.sql`
-      insert into daily_spend (day, calls, cost_eur)
-      select ${day}::date, 1, ${cost}::numeric where ${cost}::numeric <= ${cap}::numeric
-      on conflict (day) do update set calls = daily_spend.calls + 1, cost_eur = daily_spend.cost_eur + ${cost}::numeric
+      insert into daily_spend (day, pool, calls, cost_eur)
+      select ${day}::date, ${pool}::text, 1, ${cost}::numeric where ${cost}::numeric <= ${cap}::numeric
+      on conflict (day, pool) do update set calls = daily_spend.calls + 1, cost_eur = daily_spend.cost_eur + ${cost}::numeric
       where daily_spend.cost_eur + ${cost}::numeric <= ${cap}::numeric
       returning calls`;
     return rows.length === 1;

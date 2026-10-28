@@ -11,7 +11,7 @@ Paste each block into the matching field of the developer dashboard (Item → Pr
 ## Permission justifications
 
 **storage**
-> Keeps the user's settings (language, the daily-totals switch, optional own API keys in advanced mode), a random install ID used only for the per-install daily cap, and the day's usage counts until they are sent. All of it stays in chrome.storage.local on the user's device.
+> Keeps the user's settings (language, the daily-totals switch, optional own API keys in advanced mode), a random install ID used only for the per-install daily cap, a signed install pass, and the day's usage counts until they are sent. All of it stays in chrome.storage.local on the user's device.
 
 **alarms**
 > Runs one scheduled task a day to send the day's anonymous usage totals (no identifier), and re-checks invoices that were waiting for a merchant lookup so their rows can be updated without the user reloading the page.
@@ -48,7 +48,7 @@ Tick these:
 | **Financial and payment information** | **Yes** | The extension reads the user's invoices (amounts, VAT lines) on the page, and sends invoice-derived data to our server: the merchant's tax number, the share of each VAT rate and an exempt flag. Amounts stay in the browser. |
 | Authentication information | No | The extension uses the portal session already open in the tab. It never reads or sends passwords or cookies. Own API keys stay in local storage. |
 | Personal communications | No | |
-| Location | No | No location is collected. The IP address is seen during a request, as with any request, and is not stored by our code. |
+| Location | No | No location is collected. The IP address is seen during a request, as with any request, and is not stored by our code. For rate limits, a salted code of the truncated IP is kept in server memory for the day, then discarded. Per-install request counters are also kept in server memory only and cleared at 00:00 UTC. |
 | Web history | No | Runs only on the two portal pages above. |
 | User activity | Owner decision (see note) | Daily totals count runs, rows filled in, corrections and Submit clicks, with no identifier. |
 | **Website content** | **Yes** | The content script reads the invoice rows and VAT lines shown on the portal page. |

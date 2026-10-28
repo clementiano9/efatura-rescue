@@ -135,7 +135,10 @@ export function checkPayload(p) {
 }
 
 // `merchant` is what the proxy's nif.pt lookup returns: { name?, caes: [], activity? }. The invoice's own name is not used.
+// NIFs starting 1-3 belong to individuals (sole traders), so their registered name is a person's name and is not sent.
 // No date, amount or invoice ID is in the state, so every invoice with the same merchant and VAT mix shares one cache entry.
+const isIndividualNif = (nif) => /^[123]/.test(String(nif ?? ""));
+
 export function buildState(p, merchant = {}) {
   const caes = merchant.caes?.length
     ? merchant.caes.map((c) => `${c} ${CAE_TABLE[c]?.label ?? ""}`.trim()).join("; ")
@@ -146,7 +149,7 @@ export function buildState(p, merchant = {}) {
         .map(([rate, s]) => `- ${rate === "0" ? "exempt from VAT" : `${rate}% VAT`}: ${Math.round(s * 100)}%`)
     : ["- breakdown by VAT rate unavailable"];
   return [
-    ...(merchant.name ? [`Merchant's registered name: ${merchant.name}`] : []),
+    ...(merchant.name && !isIndividualNif(p.nif) ? [`Merchant's registered name: ${merchant.name}`] : []),
     `Merchant activities (CAE): ${caes}`,
     ...(merchant.activity ? [`Merchant's registered business description: ${merchant.activity}`] : []),
     `Share of the invoice's taxable base at each VAT rate (no item names or amounts are available):`,

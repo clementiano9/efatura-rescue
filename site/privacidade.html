@@ -76,7 +76,7 @@ footer{margin-top:48px;padding-top:16px;border-top:1px solid var(--rule);color:v
 </div>
 <p>O pedido inclui também o número de versão do formato. O servidor recusa qualquer outro campo.</p>
 <p><strong>Não enviamos:</strong> valores, datas, números de fatura, descrições de artigos, o nome do comerciante tal como aparece na fatura, o seu nome, o seu NIF, os seus cookies ou a sua sessão do portal.</p>
-<p>Como em qualquer ligação à Internet, o servidor vê o endereço IP do seu computador durante o pedido. O nosso código não guarda o endereço IP.</p>
+<p>Como em qualquer ligação à Internet, o servidor vê o endereço IP do seu computador durante o pedido. O nosso código não guarda o endereço IP. Para travar abusos, o servidor calcula, só em memória, um código a partir da rede do seu endereço IP (sem os últimos dígitos) e de um segredo aleatório que muda todos os dias às 00:00 UTC. Este código e os seus contadores nunca são escritos em disco e desaparecem no fim do dia.</p>
 
 <h2 id="eni">5. NIF de empresários em nome individual</h2>
 <p>Alguns comerciantes são pessoas singulares: por exemplo, um médico, um explicador ou um cabeleireiro em nome individual. O NIF destas pessoas é um dado pessoal. O nome e a atividade registados também são. Tratamos estes dados como dados pessoais.</p>
@@ -106,15 +106,16 @@ footer{margin-top:48px;padding-top:16px;border-top:1px solid var(--rule);color:v
 <tr><td>Fila de consultas à nif.pt</td><td>NIF de comerciantes ainda por consultar.</td><td>Até a consulta terminar.</td></tr>
 <tr><td>Cache de respostas do Jev</td><td>Uma impressão digital (hash SHA-256) do pedido e a resposta: categoria e probabilidades. Não guarda o pedido nem o ID de instalação. Todos os utilizadores com o mesmo comerciante e a mesma mistura de IVA partilham a mesma entrada.</td><td>90 dias após a criação, depois apagada.</td></tr>
 <tr><td>Contadores do limite diário</td><td>Um código derivado do ID de instalação (ver secção 8) e o número de pedidos do dia.</td><td>Apagados no fim de cada dia (00:00 UTC).</td></tr>
+<tr><td>Contadores por rede</td><td>Código da rede (ver secção 4) e número de pedidos</td><td>Só em memória; apagados às 00:00 UTC</td></tr>
 <tr><td>Totais diários anónimos</td><td>Somas do dia de todos os utilizadores (ver secção 9).</td><td>Enquanto o projeto existir. Não contêm dados pessoais.</td></tr>
 <tr><td>Custos do dia e interruptores</td><td>Número de chamadas e custo total do dia; interruptores para desligar o serviço.</td><td>Enquanto o projeto existir. Não contêm dados pessoais.</td></tr>
 </tbody>
 </table>
 </div>
-<p>Não guardamos o ID de instalação, o conteúdo dos pedidos nem endereços IP em nenhuma tabela. O nosso código não escreve registos (logs) de pedidos.</p>
+<p>Não guardamos o ID de instalação, o conteúdo dos pedidos nem endereços IP em nenhuma tabela. O nosso código não escreve registos (logs) de pedidos. Os contadores de pedidos por instalação ficam só em memória e são apagados às 00:00 UTC.</p>
 
 <h2 id="id-instalacao">8. O ID de instalação</h2>
-<p>Cada instalação tem um número aleatório. Serve para limitar cada instalação a cerca de 300 faturas por dia. Assim, protegemos o serviço contra abuso e custos sem limite.</p>
+<p>Cada instalação tem um número aleatório. Serve para limitar cada instalação por dia. Na primeira utilização, a extensão faz um pequeno cálculo e o servidor devolve um passe assinado com a data de registo; o passe fica no seu Chrome e não contém nada sobre si. Assim, protegemos o serviço contra abuso e custos sem limite.</p>
 <p>O proxy nunca guarda este número na forma original. Calcula um código com HMAC-SHA256 e um segredo aleatório que muda todos os dias às 00:00 UTC. No fim do dia, apagamos o segredo e os contadores. Assim, não é possível ligar os contadores de dias diferentes entre si, nem a si.</p>
 <p>Se desinstalar a extensão, o número desaparece do seu computador.</p>
 
@@ -139,7 +140,7 @@ footer{margin-top:48px;padding-top:16px;border-top:1px solid var(--rule);color:v
 <mark class="todo">TODO-VERIFY: fornecedor de email, a sua localização e o fluxo de dupla confirmação, de acordo com a página inicial final.</mark>
 
 <h2 id="base-legal">13. Base legal</h2>
-<p><strong>Proxy, cache de comerciantes e limite diário:</strong> interesse legítimo (artigo 6.º, n.º 1, alínea f), do RGPD). O interesse é dar-lhe o serviço que pediu quando carrega no botão de classificar, e proteger o serviço contra abuso. Avaliámos o equilíbrio com os seus direitos: enviamos o mínimo de dados, não criamos contas, não guardamos nada que permita identificá-lo e não usamos os dados para outro fim. Para os empresários em nome individual, os dados vêm de registos públicos e servem só para classificar faturas.</p>
+<p><strong>Proxy, cache de comerciantes, limite diário e os contadores por rede:</strong> interesse legítimo (artigo 6.º, n.º 1, alínea f), do RGPD). O interesse é dar-lhe o serviço que pediu quando carrega no botão de classificar, e proteger o serviço contra abuso. Avaliámos o equilíbrio com os seus direitos: enviamos o mínimo de dados, não criamos contas, não guardamos nada que permita identificá-lo e não usamos os dados para outro fim. Para os empresários em nome individual, os dados vêm de registos públicos e servem só para classificar faturas.</p>
 <p><strong>Totais diários:</strong> interesse legítimo em saber se a extensão funciona. Pode desligá-los a qualquer momento.</p>
 <p><strong>Lista de email:</strong> o seu consentimento (artigo 6.º, n.º 1, alínea a), do RGPD). Pode retirá-lo a qualquer momento.</p>
 <mark class="todo">TODO-VERIFY: base legal para revisão pelo responsável (idealmente com um jurista), incluindo o envio de totais diários e o tratamento de NIF de empresários em nome individual.</mark>

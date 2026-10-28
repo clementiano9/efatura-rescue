@@ -40,6 +40,13 @@
   "error_upstream": { "message": "The service is having trouble. Pick the category yourself." },
   "error_disabled": { "message": "The service is switched off for now. Pick the category yourself." },
   "error_bad_response": { "message": "Unexpected answer from the service. Pick the category yourself." },
+  "error_limited_pass": { "message": "This merchant is new to the service and your install is not verified yet. Pick the category yourself, or reload in a minute." },
+  "error_limited_budget": { "message": "The service's free budget for today is used up. Pick the category yourself." },
+  "error_limited_install": { "message": "You reached today's limit for new merchants. Pick the category yourself or come back tomorrow." },
+  "error_limited_network": { "message": "Too many new merchants came from your network today. Pick the category yourself." },
+  "error_limited_queue": { "message": "The merchant lookup queue is full. Pick the category yourself." },
+  "error_rate_limited": { "message": "Too many requests at once. Pick the category yourself." },
+  "error_bad_pass": { "message": "The service could not verify this install. Pick the category yourself." },
 
   "reason_C01": { "message": "Car maintenance or repair at a garage, usually 23% VAT on parts and labour." },
   "reason_C02": { "message": "Motorbike maintenance, repair, parts or accessories, at 23% VAT." },

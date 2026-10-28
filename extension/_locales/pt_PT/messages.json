@@ -40,6 +40,13 @@
   "error_upstream": { "message": "O serviço está com problemas. Escolha a categoria manualmente." },
   "error_disabled": { "message": "O serviço está desligado por agora. Escolha a categoria manualmente." },
   "error_bad_response": { "message": "Resposta inesperada do serviço. Escolha a categoria manualmente." },
+  "error_limited_pass": { "message": "Este comerciante é novo no serviço e a sua instalação ainda não foi verificada. Escolha a categoria manualmente ou volte a carregar a página daqui a um minuto." },
+  "error_limited_budget": { "message": "O orçamento gratuito do serviço para hoje esgotou-se. Escolha a categoria manualmente." },
+  "error_limited_install": { "message": "Atingiu o limite de hoje para comerciantes novos. Escolha a categoria manualmente ou volte amanhã." },
+  "error_limited_network": { "message": "Chegaram demasiados comerciantes novos da sua rede hoje. Escolha a categoria manualmente." },
+  "error_limited_queue": { "message": "A fila de consulta de comerciantes está cheia. Escolha a categoria manualmente." },
+  "error_rate_limited": { "message": "Demasiados pedidos em simultâneo. Escolha a categoria manualmente." },
+  "error_bad_pass": { "message": "O serviço não conseguiu verificar esta instalação. Escolha a categoria manualmente." },
 
   "reason_C01": { "message": "Manutenção ou reparação do carro numa oficina, normalmente com IVA a 23% nas peças e na mão de obra." },
   "reason_C02": { "message": "Manutenção, reparação, peças ou acessórios de mota, com IVA a 23%." },

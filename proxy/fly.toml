@@ -10,13 +10,41 @@ primary_region = "cdg"
   INSTALL_DAILY_CAP = "300"
   DAILY_SPEND_EUR = "5"
   JEV_CALL_COST_EUR = "0.01"
+  REQUIRE_PASS = "true"
+  PASS_MAX_AGE_DAYS = "365"
+  POW_BITS = "20"
+  POW_BITS_MAX = "22"
+  POW_STEP_REGS = "100"
+  REG_PER_RANGE = "60"
+  REG_ATTEMPTS_PER_BUCKET = "20"
+  ANON_REQS_PER_BUCKET_DAY = "300"
+  CHALLENGE_TTL_S = "600"
+  KNOWN_AFTER_DAYS = "3"
+  KNOWN_POOL_SHARE = "0.6"
+  MISSES_NEW_INSTALL = "40"
+  MISSES_KNOWN_INSTALL = "120"
+  MISSES_PER_BUCKET = "100"
+  REQS_PER_BUCKET_DAY = "1500"
+  RATE_PER_BUCKET = "5"
+  RATE_BURST = "40"
+  REG_PER_BUCKET = "3"
+  REG_GLOBAL_DAY = "300"
+  IPV4_PREFIX = "24"
+  IPV6_PREFIX = "48"
+  NIF_QUEUE_KNOWN = "150"
+  NIF_QUEUE_NEW = "50"
+  NIF_KNOWN_SHARE = "0.7"
+  NIF_ENQ_NEW_INSTALL = "10"
+  NIF_ENQ_KNOWN_INSTALL = "30"
+  NIF_ENQ_PER_BUCKET = "30"
+  EVENTS_PER_BUCKET = "20"
 
 [http_service]
   internal_port = 8080
   force_https = true
-  auto_stop_machines = "stop"
+  auto_stop_machines = "off"
   auto_start_machines = true
-  min_machines_running = 0
+  min_machines_running = 1
 
   [[http_service.checks]]
     method = "GET"

@@ -1,5 +1,6 @@
 import type { Config } from "./config.ts";
-import type { Merchant, NifLimits, Storage } from "./storage.ts";
+import type { Limited } from "./guard.ts";
+import type { Lane, Merchant, NifLimits, Storage } from "./storage.ts";
 
 export function validNif(nif: string): boolean {
   if (!/^[1-9]\d{8}$/.test(nif)) return false;
@@ -8,7 +9,7 @@ export function validNif(nif: string): boolean {
   return Number(nif[8]) === (check >= 10 ? 0 : check);
 }
 
-export type Resolved = { merchant: Merchant } | { retryAfter: number };
+export type Resolved = { merchant: Merchant } | { retryAfter: number } | { refused: Limited };
 
 const MAX_ATTEMPTS = 3;
 const RETRY_MS = 300_000;
@@ -24,42 +25,52 @@ export class NifService {
     private fetcher: typeof fetch,
     private now: () => number,
   ) {
-    this.limits = { gapSeconds: cfg.nifptGapSeconds, perHour: cfg.nifptPerHour, perDay: cfg.nifptPerDay };
+    this.limits = { gapSeconds: cfg.nifptGapSeconds, perHour: cfg.nifptPerHour, perDay: cfg.nifptPerDay, knownShare: cfg.nifKnownShare };
   }
 
-  async resolve(nif: string): Promise<Resolved> {
+  // A null lane only looks the merchant up. `gate` runs once, just before a NIF that is not yet queued would be added.
+  async resolve(nif: string, lane: Lane | null, gate?: () => Limited | null): Promise<Resolved> {
     if (!validNif(nif)) return { merchant: EMPTY };
     const known = await this.storage.getMerchant(nif);
     if (known) return { merchant: known };
+    if (!lane) return { refused: "pass" };
 
+    if ((await this.storage.queuePosition(nif)) === null) {
+      const refused = gate?.();
+      if (refused) return { refused };
+    }
     const at = new Date(this.now());
-    if (!(await this.storage.enqueueNif(nif, at, this.cfg.nifQueueMax))) return { retryAfter: 600 };
+    if (!(await this.storage.enqueueNif(nif, at, lane, lane === "known" ? this.cfg.nifQueueKnown : this.cfg.nifQueueNew))) return { refused: "queue" };
     await this.pump();
 
     const after = await this.storage.getMerchant(nif);
     if (after) return { merchant: after };
-    return { retryAfter: await this.retryAfter(nif) };
+    return { retryAfter: await this.retryAfter(nif, lane) };
   }
 
-  private async retryAfter(nif: string) {
+  private async retryAfter(nif: string, lane: Lane) {
     const at = new Date(this.now());
-    const [wait, position] = await Promise.all([this.storage.nifWaitSeconds(at, this.limits), this.storage.queuePosition(nif)]);
+    const [wait, position] = await Promise.all([this.storage.nifWaitSeconds(at, this.limits, lane), this.storage.queuePosition(nif)]);
     const ahead = Math.max(0, (position ?? 1) - 1);
     return Math.min(3600, Math.max(30, wait + ahead * this.cfg.nifptGapSeconds + 5));
   }
 
-  // Looks up at most one queued merchant, and only when nif.pt's limits allow it.
+  // Looks up at most one queued merchant, known lane first, and only when nif.pt's limits allow it.
   async pump(): Promise<void> {
     if (this.pumping || !this.cfg.nifptKey) return;
     this.pumping = true;
     try {
       const at = new Date(this.now());
-      const nif = await this.storage.nextNifJob(at);
-      if (!nif || !(await this.storage.reserveNifSlot(at, this.limits))) return;
-      try {
-        await this.storage.saveMerchant(nif, await this.lookup(nif), new Date(this.now()));
-      } catch {
-        await this.storage.failNifJob(nif, at, new Date(this.now() + RETRY_MS), MAX_ATTEMPTS);
+      for (const lane of ["known", "new"] as const) {
+        const nif = await this.storage.nextNifJob(at, lane);
+        if (!nif) continue;
+        if (!(await this.storage.reserveNifSlot(at, this.limits, lane))) return;
+        try {
+          await this.storage.saveMerchant(nif, await this.lookup(nif), new Date(this.now()));
+        } catch {
+          await this.storage.failNifJob(nif, at, new Date(this.now() + RETRY_MS), MAX_ATTEMPTS);
+        }
+        return;
       }
     } finally {
       this.pumping = false;

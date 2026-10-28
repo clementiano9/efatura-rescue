@@ -78,4 +78,12 @@ describe("decide payload", () => {
     }
     expect(buildState(buildPayload(invoices[0]), {})).toContain("Merchant activities (CAE): unknown");
   });
+
+  test("a person's registered name is not sent for individual NIFs, but a company's is", () => {
+    const base = buildPayload(invoices[0]);
+    const m = { name: "MARIA SILVA", caes: ["96020"] };
+    expect(buildState({ ...base, nif: "123456789" }, m)).not.toContain("MARIA SILVA");
+    expect(buildState({ ...base, nif: "299999999" }, m)).not.toContain("MARIA SILVA");
+    expect(buildState({ ...base, nif: "509999999" }, m)).toContain("MARIA SILVA");
+  });
 });

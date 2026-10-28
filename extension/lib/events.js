@@ -1,6 +1,6 @@
 // Anonymous daily totals for POST /v1/events (see "Proxy API contract" in ARCHITECTURE.md). No install ID is ever part of this data.
 export const COUNT_KEYS = ["runs_started", "rows_shown", "rows_filled", "rows_answered", "rows_corrected", "second_pass", "submit_clicks"];
-export const MAX_COUNT = 10_000;
+export const MAX_COUNT = 1_000;
 export const BACKLOG_THRESHOLD = 50;
 export const KEEP_DAYS = 14;
 
