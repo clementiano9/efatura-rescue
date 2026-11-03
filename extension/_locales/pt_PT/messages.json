@@ -21,7 +21,7 @@
   "row_deciding": { "message": "O Jev está a decidir…" },
   "row_why": { "message": "porquê?" },
   "row_your_choice": { "message": "A sua escolha" },
-  "row_jev": { "message": "Jev {pct}%" },
+  "row_jev": { "message": "Confiança {pct}%" },
   "row_check_receipt": { "message": "Confirme na fatura." },
   "row_best_guess": { "message": "Melhor hipótese: {name} {pct}%" },
   "row_runner_up": { "message": ", ou {name} {pct}%" },
