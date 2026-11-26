@@ -2,18 +2,21 @@
 import { CATEGORIES, checkPayload, guardAnswer, readAnswer } from "./logic.js";
 import { solvePow } from "./pow.js";
 
-export const DEFAULT_FLAGS = { decide: true, autofill: true, message: null };
+export const DEFAULT_FLAGS = { decide: true, autofill: true, message: null, pay: false, price: 3.99, freeAuto: 25, season: "2027" };
 export const RETRY_MIN = 30;
 export const RETRY_MAX = 3600;
 const FLAG_MESSAGE_MAX = 300;
+const PRICE_MAX = 100;
+const FREE_AUTO_MAX = 10_000;
 const LIMITED = ["pass", "budget", "install", "network", "queue"];
 const PASS_RE = /^\d{4}-\d{2}-\d{2}\.[\w-]{43}$/;
 
 const isObj = (o) => o !== null && typeof o === "object" && !Array.isArray(o);
 
-// Flags are booleans plus one optional message per language. Anything else is ignored, never executed or used as a selector.
+// Flags are booleans, a few bounded numbers and one optional message per language. Anything else is ignored, never executed or used as a selector.
 export function normalizeFlags(raw, fallback = DEFAULT_FLAGS) {
   if (!isObj(raw)) return fallback;
+  const base = { ...DEFAULT_FLAGS, ...fallback };
   let message = null;
   if (isObj(raw.message)) {
     const m = {};
@@ -27,6 +30,10 @@ export function normalizeFlags(raw, fallback = DEFAULT_FLAGS) {
     decide: typeof raw.decide === "boolean" ? raw.decide : fallback.decide,
     autofill: typeof raw.autofill === "boolean" ? raw.autofill : fallback.autofill,
     message,
+    pay: typeof raw.pay === "boolean" ? raw.pay : base.pay,
+    price: Number.isFinite(raw.price) && raw.price > 0 && raw.price <= PRICE_MAX ? Math.round(raw.price * 100) / 100 : base.price,
+    freeAuto: Number.isInteger(raw.freeAuto) && raw.freeAuto >= 0 && raw.freeAuto <= FREE_AUTO_MAX ? raw.freeAuto : base.freeAuto,
+    season: typeof raw.season === "string" && /^\d{4}$/.test(raw.season) ? raw.season : base.season,
   };
 }
 
@@ -67,6 +74,8 @@ export function interpretDecision(status, body, payload, { retryAfterHeader, pre
   return {
     ok: true,
     ...answer,
+    autoAllowed: body.autoAllowed !== false,
+    paid: typeof body.paid === "boolean" ? body.paid : null,
     caeKnown,
     cached: body.cached === true,
     retryAfter: caeKnown ? null : clampRetry(Number(body.retryAfter)) ?? RETRY_MIN,
@@ -82,7 +91,8 @@ async function readJson(res) {
   }
 }
 
-export async function postDecide({ baseUrl, installId, pass, payload, prevFlags, fetchFn = fetch, timeoutMs = 20_000 }) {
+// `paid` is the season token. It rides in the body next to the payload and is left out when there is none.
+export async function postDecide({ baseUrl, installId, pass, paid, payload, prevFlags, fetchFn = fetch, timeoutMs = 20_000 }) {
   const problem = checkPayload(payload);
   if (problem) return { ok: false, reason: "bad_request", flags: prevFlags ?? DEFAULT_FLAGS };
   let res;
@@ -90,7 +100,7 @@ export async function postDecide({ baseUrl, installId, pass, payload, prevFlags,
     res = await fetchFn(`${baseUrl}/v1/decide`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Install-Id": installId, ...(pass ? { "X-Install-Pass": pass } : {}) },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(paid ? { ...payload, paid } : payload),
       credentials: "omit",
       cache: "no-store",
       signal: AbortSignal.timeout(timeoutMs),

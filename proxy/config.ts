@@ -11,6 +11,13 @@ export type Config = {
   nifptGapSeconds: number;
   nifptPerHour: number;
   nifptPerDay: number;
+  nifptPaid: boolean;
+  nifptInlineMs: number;
+  nifptPaidPerHour: number;
+  nifptPaidPerDay: number;
+  nifptConcurrency: number;
+  nifptBreakerFailures: number;
+  nifptBreakerMinutes: number;
   nifQueueKnown: number;
   nifQueueNew: number;
   nifKnownShare: number;
@@ -41,6 +48,22 @@ export type Config = {
   ipv6Prefix: number;
   eventsPerBucket: number;
   disabled: boolean;
+  pay: boolean;
+  season: string;
+  passPriceEur: number;
+  freeAutoPerSeason: number;
+  freeAutoDailyBackstop: number;
+  paidPoolEur: number;
+  passTokenSecret: string;
+  stripeSecretKey: string;
+  stripeWebhookSecret: string;
+  resendApiKey: string;
+  mailFrom: string;
+  ownerEmail: string;
+  siteUrl: string;
+  checkoutPerBucket: number;
+  recoverPerBucket: number;
+  unlockMissesPerBucket: number;
 };
 
 type Env = Record<string, string | undefined>;
@@ -78,19 +101,32 @@ export function loadConfig(env: Env): Config {
   const requirePass = flag(env, "REQUIRE_PASS", true);
   const passSecret = env.PASS_SECRET ?? "";
   if (requirePass && passSecret.length < 16) throw new Error("PASS_SECRET (16+ characters) is required while REQUIRE_PASS is on: fly secrets set PASS_SECRET=$(openssl rand -hex 32)");
+  if (flag(env, "NIFPT_PAID", false) && !env.NIFPT_KEY) throw new Error("NIFPT_KEY is required while NIFPT_PAID is on");
+  const pay = flag(env, "FLAG_PAY", false);
+  const required = ["PASS_TOKEN_SECRET", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "RESEND_API_KEY", "MAIL_FROM", "OWNER_EMAIL"];
+  const missing = required.filter((name) => !env[name]);
+  if (pay && missing.length) throw new Error(`${missing.join(", ")} required while FLAG_PAY is on`);
+  if (pay && (env.PASS_TOKEN_SECRET ?? "").length < 16) throw new Error("PASS_TOKEN_SECRET must be 16+ characters");
   return {
     allowedOrigins,
     installDailyCap: num(env, "INSTALL_DAILY_CAP", 300, 1),
     dailySpendEur: num(env, "DAILY_SPEND_EUR", 5),
     jevCallCostEur: num(env, "JEV_CALL_COST_EUR", 0.01),
     jevBaseUrl: env.JEV_BASE_URL ?? "https://openrouter.ai/api",
-    jevTimeoutMs: num(env, "JEV_TIMEOUT_MS", 20_000, 1),
+    jevTimeoutMs: num(env, "JEV_TIMEOUT_MS", 15_000, 1),
     openrouterKey: env.OPENROUTER_KEY || undefined,
     nifptKey: env.NIFPT_KEY || undefined,
     nifptBaseUrl: env.NIFPT_BASE_URL ?? "https://www.nif.pt",
     nifptGapSeconds: num(env, "NIFPT_GAP_SECONDS", 60),
     nifptPerHour: num(env, "NIFPT_PER_HOUR", 10, 1),
     nifptPerDay: num(env, "NIFPT_PER_DAY", 100, 1),
+    nifptPaid: flag(env, "NIFPT_PAID", false),
+    nifptInlineMs: num(env, "NIFPT_INLINE_MS", 2500, 1),
+    nifptPaidPerHour: num(env, "NIFPT_PAID_PER_HOUR", 300, 1),
+    nifptPaidPerDay: num(env, "NIFPT_PAID_PER_DAY", 1000, 1),
+    nifptConcurrency: num(env, "NIFPT_CONCURRENCY", 4, 1),
+    nifptBreakerFailures: num(env, "NIFPT_BREAKER_FAILURES", 5, 1),
+    nifptBreakerMinutes: num(env, "NIFPT_BREAKER_MINUTES", 15, 1, 25),
     nifQueueKnown: num(env, "NIF_QUEUE_KNOWN", 150, 1),
     nifQueueNew: num(env, "NIF_QUEUE_NEW", 50, 1),
     nifKnownShare: num(env, "NIF_KNOWN_SHARE", 0.7, 0, 1),
@@ -121,5 +157,21 @@ export function loadConfig(env: Env): Config {
     ipv6Prefix: num(env, "IPV6_PREFIX", 48, 16, 128),
     eventsPerBucket: num(env, "EVENTS_PER_BUCKET", 20),
     disabled: ["1", "true"].includes((env.DISABLED ?? "").toLowerCase()),
+    pay,
+    season: env.PASS_SEASON || "2027",
+    passPriceEur: num(env, "PASS_PRICE_EUR", 3.99, 0.5),
+    freeAutoPerSeason: num(env, "FREE_AUTO_PER_SEASON", 25, 0),
+    freeAutoDailyBackstop: num(env, "FREE_AUTO_DAILY_BACKSTOP", 40, 1),
+    paidPoolEur: num(env, "PAID_POOL_EUR", 2),
+    passTokenSecret: env.PASS_TOKEN_SECRET ?? "",
+    stripeSecretKey: env.STRIPE_SECRET_KEY ?? "",
+    stripeWebhookSecret: env.STRIPE_WEBHOOK_SECRET ?? "",
+    resendApiKey: env.RESEND_API_KEY ?? "",
+    mailFrom: env.MAIL_FROM ?? "",
+    ownerEmail: env.OWNER_EMAIL ?? "",
+    siteUrl: (env.SITE_URL || "https://efatura-rescue.fly.dev").replace(/\/+$/, ""),
+    checkoutPerBucket: num(env, "CHECKOUT_PER_BUCKET", 10),
+    recoverPerBucket: num(env, "RECOVER_PER_BUCKET", 5),
+    unlockMissesPerBucket: num(env, "UNLOCK_MISSES_PER_BUCKET", 20),
   };
 }

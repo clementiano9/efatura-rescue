@@ -1,5 +1,6 @@
 import * as byok from "./lib/byok.js";
-import { applyEvent, completedDays, dailyBody, emptyState, isEmpty, pruneDays, utcDay } from "./lib/events.js";
+import { applyEvent, completedDays, dailyBody, dueRetention, emptyState, isEmpty, pruneDays, utcDay } from "./lib/events.js";
+import * as lic from "./lib/license.js";
 import { DEFAULT_FLAGS, PASS_RETRY_MIN_MS, RETRY_MIN, getFlags, passRetryDelayMs, postDecide, postEvents, registerInstall } from "./lib/proxy.js";
 
 const PROXY_URL = "https://efatura-rescue-proxy.fly.dev";
@@ -61,15 +62,20 @@ const dropPass = (sent) =>
   });
 
 // Without a pass the proxy still answers cached and known merchants. A refused pass is dropped and renewed once, and this ask goes on without it.
+// The season token goes along while payments are on; if the proxy says it was not accepted (refunded), it is dropped.
 async function askProxy(payload, prevFlags) {
-  const base = { baseUrl: PROXY_URL, installId: await installId(), payload, prevFlags };
+  const paid = prevFlags.pay ? await lic.loadToken(seasonOf(prevFlags)) : null;
+  const base = { baseUrl: PROXY_URL, installId: await installId(), payload, prevFlags, paid };
   const stored = await loadPass();
   if (!stored) ensurePass();
-  const res = await postDecide({ ...base, pass: stored?.pass });
-  if (res.ok || res.reason !== "bad_pass") return res;
-  await dropPass(stored?.pass);
-  ensurePass();
-  return postDecide(base);
+  let res = await postDecide({ ...base, pass: stored?.pass });
+  if (!res.ok && res.reason === "bad_pass") {
+    await dropPass(stored?.pass);
+    ensurePass();
+    res = await postDecide(base);
+  }
+  if (paid && res.ok && res.paid === false) await dropToken(paid);
+  return res;
 }
 
 // ---------- Remote flags ----------
@@ -171,11 +177,12 @@ async function decide(payload, tabId) {
     const res = await byok.decideByok(payload);
     if (res.ok && res.newMerchant) await addWaiting(payload.nif, tabId, null, 0);
     if (res.ok && !res.newMerchant) await notifyIfWaiting(payload.nif);
-    return { ...res, flags: prevFlags };
+    return { ...res, byok: true, flags: prevFlags };
   }
 
   const res = await askProxy(payload, prevFlags);
   await saveFlags(res.flags);
+  if (!res.ok) recordEvent("proxy_fail", { reason: res.reason }).catch(() => {});
   if (!res.ok && BLOCKING.has(res.reason)) {
     blocked = { until: Date.now() + (res.retryAfter ?? 600) * 1000, result: res };
   } else if (res.ok && !res.caeKnown) {
@@ -206,8 +213,9 @@ function recordEvent(name, data) {
 function flushEvents() {
   return locked("events", async () => {
     if (!(await eventsOn())) return chrome.storage.local.remove("eventState");
-    const { eventState } = await chrome.storage.local.get("eventState");
-    if (!eventState) return;
+    const { eventState: stored } = await chrome.storage.local.get("eventState");
+    if (!stored) return;
+    const eventState = dueRetention(stored);
     for (const day of completedDays(eventState)) {
       const counts = eventState.days[day];
       if (!isEmpty(counts)) {
@@ -220,6 +228,131 @@ function flushEvents() {
   });
 }
 
+// ---------- Season pass: free counter, checkout, polling for the token ----------
+
+const seasonOf = (flags) => flags?.season ?? lic.DEFAULT_SEASON;
+const FREE_AUTO_DEFAULT = DEFAULT_FLAGS.freeAuto;
+
+// A late "not accepted" reply must not delete a newer token that was stored in the meantime.
+const dropToken = (sent) =>
+  locked("token", async () => {
+    if ((await chrome.storage.local.get(lic.TOKEN_KEY))[lic.TOKEN_KEY] === sent) await lic.clearToken();
+  });
+
+async function licenseStatus() {
+  const flags = await currentFlags();
+  const season = seasonOf(flags);
+  const [token, used, stored] = await Promise.all([
+    lic.loadToken(season),
+    lic.freeUsed(season),
+    chrome.storage.local.get([lic.PENDING_KEY, lic.CODE_KEY, lic.UNLOCK_ERROR_KEY, "wouldPay"]),
+  ]);
+  const pending = stored[lic.PENDING_KEY];
+  return {
+    pay: flags.pay === true,
+    season,
+    price: flags.price ?? DEFAULT_FLAGS.price,
+    limit: flags.freeAuto ?? FREE_AUTO_DEFAULT,
+    used,
+    paid: Boolean(token),
+    pending: pending ? { sawPending: pending.sawPending } : null,
+    code: stored[lic.CODE_KEY] ? lic.formatCode(stored[lic.CODE_KEY]) : null,
+    error: stored[lic.UNLOCK_ERROR_KEY]?.kind ?? null,
+    asked: stored.wouldPay?.[season] === true,
+  };
+}
+
+// One slot per invoice. A paid pass lets everything through; the proxy's daily backstop (autoAllowed false) never uses a slot.
+function claimFreeFill(id, autoAllowed) {
+  return locked("free", async () => {
+    const flags = await loadFlags();
+    const season = seasonOf(flags);
+    if (await lic.loadToken(season)) return { allowed: true, paid: true };
+    if (!autoAllowed) return { allowed: false, paid: false };
+    const limit = flags.freeAuto ?? FREE_AUTO_DEFAULT;
+    const res = await lic.claimFree({ id, season, limit, local: chrome.storage.local });
+    return { allowed: res.allowed, paid: false, used: res.used, limit };
+  });
+}
+
+async function syncPollAlarm() {
+  const { [lic.PENDING_KEY]: pending } = await chrome.storage.local.get(lic.PENDING_KEY);
+  if (pending) await ensureAlarm("licensePoll", { delayInMinutes: 0.5, periodInMinutes: 0.5 });
+  else chrome.alarms.clear("licensePoll");
+}
+
+async function onPaid(token, code) {
+  await lic.saveToken(token);
+  await chrome.storage.local.set({ [lic.CODE_KEY]: code });
+  await chrome.storage.local.remove([lic.PENDING_KEY, lic.UNLOCK_ERROR_KEY]);
+  await recordEvent("unlocked", {});
+}
+
+// Called by the alarm and, with `soon`, when the user comes back to the e-Fatura tab (at most every 10 seconds).
+function pollUnlock({ soon = false } = {}) {
+  return locked("license", async () => {
+    const { [lic.PENDING_KEY]: pending } = await chrome.storage.local.get(lic.PENDING_KEY);
+    const now = Date.now();
+    if (pending && (soon ? now - (pending.lastPoll ?? 0) >= 10_000 : lic.pollDue(pending, now))) {
+      const result = await lic.getUnlock({ baseUrl: PROXY_URL, code: pending.code, season: seasonOf(await loadFlags()) });
+      const { pending: next, done } = lic.advancePending(pending, result, Date.now());
+      if (done === "paid") await onPaid(result.token, pending.code);
+      else if (done) {
+        if (done !== "abandoned") await chrome.storage.local.set({ [lic.UNLOCK_ERROR_KEY]: { kind: done } });
+        await chrome.storage.local.remove(lic.PENDING_KEY);
+      } else await chrome.storage.local.set({ [lic.PENDING_KEY]: { ...next, lastPoll: now } });
+    }
+    await syncPollAlarm();
+    return licenseStatus();
+  });
+}
+
+// Opens Stripe's page in a new tab. The code is made here, kept here and only ever sent to the proxy.
+function startCheckout(lang) {
+  return locked("license", async () => {
+    const flags = await currentFlags();
+    if (!flags.pay) return { ok: false, reason: "pay_off" };
+    const { [lic.PENDING_KEY]: existing } = await chrome.storage.local.get(lic.PENDING_KEY);
+    const code = existing?.code ?? lic.generateCode();
+    const res = await lic.postCheckout({ baseUrl: PROXY_URL, code, lang });
+    if (!res.ok) return res;
+    await chrome.storage.local.set({ [lic.PENDING_KEY]: lic.newPending(code), [lic.CODE_KEY]: code });
+    await chrome.storage.local.remove(lic.UNLOCK_ERROR_KEY);
+    await chrome.tabs.create({ url: res.url });
+    await syncPollAlarm();
+    return { ok: true };
+  });
+}
+
+// "Já pagou? Introduza o código": a code from the recovery email, or one shown in Settings on another browser.
+function redeemCode(input) {
+  return locked("license", async () => {
+    const code = lic.normalizeCode(input);
+    if (!code) return { kind: "bad_code" };
+    const res = await lic.getUnlock({ baseUrl: PROXY_URL, code, season: seasonOf(await currentFlags()) });
+    if (res.kind === "paid") await onPaid(res.token, code);
+    else if (res.kind === "pending") {
+      await chrome.storage.local.set({ [lic.PENDING_KEY]: { ...lic.newPending(code), sawPending: true }, [lic.CODE_KEY]: code });
+      await chrome.storage.local.remove(lic.UNLOCK_ERROR_KEY);
+      await syncPollAlarm();
+    }
+    return { kind: res.kind };
+  });
+}
+
+async function recoverByEmail(email, lang) {
+  const res = await lic.postRecover({ baseUrl: PROXY_URL, email, lang });
+  if (res.ok) await recordEvent("recovery_requested", {});
+  return res;
+}
+
+async function answerWouldPay(answer) {
+  const season = seasonOf(await loadFlags());
+  const { wouldPay = {} } = await chrome.storage.local.get("wouldPay");
+  await chrome.storage.local.set({ wouldPay: { ...wouldPay, [season]: true } });
+  await recordEvent("would_pay", { answer: answer === true });
+}
+
 // ---------- Alarms ----------
 
 async function ensureAlarm(name, options) {
@@ -230,6 +363,7 @@ async function syncAlarms() {
   await ensureAlarm("events", { delayInMinutes: 1, periodInMinutes: 60 });
   if (await byok.isEnabled()) await ensureAlarm("nifQueue", { delayInMinutes: 1, periodInMinutes: 1 });
   else chrome.alarms.clear("nifQueue");
+  await syncPollAlarm();
   await scheduleRetry();
 }
 
@@ -237,6 +371,7 @@ chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === "merchantRetry") retryWaiting();
   else if (a.name === "events") flushEvents();
   else if (a.name === "nifQueue") byok.processNifQueue(notifyMerchant);
+  else if (a.name === "licensePoll") pollUnlock();
 });
 
 chrome.storage.onChanged.addListener((changes, area) => {
@@ -263,6 +398,34 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   }
   if (msg.type === "status") {
     Promise.all([byok.isEnabled(), byok.status(), loadFlags()]).then(([enabled, k, flags]) => reply({ byok: enabled, ...k, flags }));
+    return true;
+  }
+  if (msg.type === "license-status") {
+    licenseStatus().then(reply);
+    return true;
+  }
+  if (msg.type === "license-claim" && sender.tab) {
+    claimFreeFill(String(msg.id), msg.autoAllowed !== false).then(reply);
+    return true;
+  }
+  if (msg.type === "license-poll") {
+    pollUnlock({ soon: true }).then(reply);
+    return true;
+  }
+  if (msg.type === "checkout" && sender.tab) {
+    startCheckout(msg.lang).then(reply);
+    return true;
+  }
+  if (msg.type === "redeem") {
+    redeemCode(msg.code).then(reply);
+    return true;
+  }
+  if (msg.type === "recover") {
+    recoverByEmail(msg.email, msg.lang).then(reply);
+    return true;
+  }
+  if (msg.type === "would-pay" && sender.tab) {
+    answerWouldPay(msg.answer).then(() => reply({}));
     return true;
   }
   if (msg.type === "open-options") chrome.runtime.openOptionsPage();

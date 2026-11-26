@@ -11,11 +11,14 @@
   small { display: block; color: #6b6f76; font-weight: 400; }
   select { margin-top: 6px; padding: 6px 8px; font: inherit; border: 1px solid #d9d5cc; border-radius: 6px; background: #fff; }
   .legal { margin-top: 32px; font-size: 12px; color: #6b6f76; }
-  input[type="password"] { width: 100%; box-sizing: border-box; margin-top: 6px; padding: 8px; font: inherit; border: 1px solid #d9d5cc; border-radius: 6px; }
+  input[type="password"], input[type="text"], input[type="email"] { width: 100%; box-sizing: border-box; margin-top: 6px; padding: 8px; font: inherit; border: 1px solid #d9d5cc; border-radius: 6px; }
   button { margin-top: 20px; padding: 8px 16px; font: inherit; font-weight: 600; color: #fff; background: #1f5f4a; border: 0; border-radius: 6px; cursor: pointer; }
   details { margin-top: 28px; border-top: 1px solid #e3e0d8; padding-top: 12px; }
   summary { cursor: pointer; color: #55635d; }
-  #saved, #keysSaved { margin-left: 10px; color: #1f5f4a; }
+  #saved, #keysSaved, #codeResult, #recoverResult { margin-left: 10px; color: #1f5f4a; }
+  #pass { margin-top: 28px; border-top: 1px solid #e3e0d8; padding-top: 12px; }
+  #pass h3 { margin: 0 0 4px; font-size: 14px; }
+  #passStatus { margin: 0; color: #55635d; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -36,6 +39,21 @@
     <small data-i18n="opt_events_note"></small>
   </span>
 </label>
+
+<section id="pass" hidden>
+  <h3 data-i18n="opt_pass"></h3>
+  <p id="passStatus"></p>
+  <label for="code"><span data-i18n="opt_code"></span>
+    <small data-i18n="opt_code_note"></small>
+  </label>
+  <input id="code" type="text" autocomplete="off" spellcheck="false" maxlength="40" placeholder="XXXX-XXXX-XXXX-XXXX">
+  <button id="redeem" data-i18n="opt_code_button"></button><span id="codeResult" role="status"></span>
+  <label for="email"><span data-i18n="opt_recover"></span>
+    <small data-i18n="opt_recover_note"></small>
+  </label>
+  <input id="email" type="email" autocomplete="email" maxlength="254">
+  <button id="recover" data-i18n="opt_recover_button"></button><span id="recoverResult" role="status"></span>
+</section>
 
 <details id="advanced">
   <summary data-i18n="opt_advanced"></summary>

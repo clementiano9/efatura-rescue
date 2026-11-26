@@ -1,6 +1,6 @@
 # Listagem da Chrome Web Store (pt-PT)
 
-Idioma principal da listagem: português (Portugal). Categoria sugerida: Produtividade → Ferramentas. Preço: gratuito nesta época.
+Idioma principal da listagem: português (Portugal). Categoria sugerida: Produtividade → Ferramentas. Preço: gratuito até 25 preenchimentos automáticos por época; passe da época IRS 2027 por 3,99 €, num único pagamento.
 
 ## Nome
 
@@ -8,7 +8,7 @@ Idioma principal da listagem: português (Portugal). Categoria sugerida: Produti
 
 Subtítulo português: `e-Fatura Rescue: classifica as faturas pendentes por si` (55 caracteres).
 
-> TODO-VERIFY: a Web Store não tem campo de subtítulo. Há duas opções: (a) usar o subtítulo como nome localizado pt-PT, através de `_locales/pt_PT/messages.json` no manifesto (limite de 75 caracteres); ou (b) manter o nome curto e começar a descrição detalhada com o subtítulo. Decisão do responsável e da equipa da extensão.
+A Web Store não tem campo de subtítulo. O nome fica curto e a descrição detalhada começa com o subtítulo.
 
 ## Descrição curta (máx. 132 caracteres)
 
@@ -27,7 +27,7 @@ A e-Fatura Rescue faz esse trabalho na página "resolver pendências":
 
 • Lê cada fatura pendente e as suas linhas de IVA.
 • Consulta a atividade do comerciante (CAE).
-• Escolhe uma das 16 categorias do portal com o Jev, o classificador da TypeSafe AI.
+• Escolhe uma das 16 categorias do portal com o Jev, o classificador de IA.
 • Quando a confiança é superior a 80%, carrega no botão da categoria.
 • Quando não tem certeza, marca a linha a amarelo, com a melhor hipótese e a segunda. A escolha fica para si.
 
@@ -36,28 +36,34 @@ O que a extensão nunca faz
 • Nunca carrega em "Todas" nos avisos do mesmo setor. Responde "Só esta".
 • Só carrega num botão se o texto do botão corresponder à categoria esperada.
 • Não altera uma linha que já preencheu à mão. A sua escolha ganha sempre.
+• Se o portal mudar, a extensão deixa de preencher e avisa.
 
 Limites que deve conhecer
 • O portal mostra no máximo as 50 faturas pendentes mais recentes. Se tiver mais, faça outra passagem depois de submeter.
-• Comerciantes novos precisam de uma consulta à nif.pt. Essas linhas podem ficar a amarelo e são revistas quando a consulta chega.
+• Comerciantes novos precisam de uma consulta pública de empresas. Essas linhas podem ficar a amarelo e são revistas quando a consulta chega.
 • O valor em euros que a extensão mostra é uma estimativa com as regras de 2025. Não é uma garantia de reembolso. Confirme no simulador de IRS do Portal das Finanças.
 
 Privacidade
-As suas faturas ficam no seu navegador. Por cada fatura, a extensão envia ao nosso servidor só o NIF do comerciante, a proporção de cada taxa de IVA, uma indicação de isenção e quantas faturas do mesmo comerciante já ficaram em cada categoria. Não envia valores, datas, números de fatura, o seu nome nem o seu NIF. Não há contas. Política de privacidade completa: {{PRIVACY_URL}}
+As suas faturas ficam no seu navegador. Por cada fatura, a extensão envia ao nosso servidor só o NIF do comerciante, a proporção de cada taxa de IVA, uma indicação de isenção e quantas faturas do mesmo comerciante já ficaram em cada categoria. Não envia valores, datas, números de fatura, o seu nome nem o seu NIF. Não há contas. Se comprar o passe, um prestador de pagamentos processa o pagamento e um prestador de email envia o email de recuperação do código. Não guardamos o seu email. Política de privacidade completa: https://efatura-rescue.fly.dev/privacidade.html
 
-Gratuito nesta época. Não precisa de chaves nem de conta.
+Preço
+• Os primeiros 25 preenchimentos automáticos de cada época são gratuitos.
+• Depois, cada linha mostra a melhor hipótese e o botão "Usar".
+• Para a extensão continuar a preencher sozinha, desbloqueie a época IRS 2027 (faturas de 2026) por 3,99 €, num único pagamento, com MB WAY ou cartão. Sem subscrição.
+• Se não funcionar, devolvemos o valor se pedir. Termos: https://efatura-rescue.fly.dev/termos.html
+
+Não precisa de chaves nem de conta.
 
 Interface em português, com inglês como segunda língua.
 
 A e-Fatura Rescue é um projeto independente. Não afiliado com a Autoridade Tributária e Aduaneira nem com o Portal das Finanças.
 
-Decisões pelo Jev (TypeSafe AI).
+Decisões pelo Jev.
 
-Suporte: {{SUPPORT_EMAIL}}
+Código aberto: https://github.com/clementiano9/efatura-rescue
+
+Suporte: info@cre8ivepixellabs.com
 ```
-
-> TODO-VERIFY: a resposta "Só esta" e a verificação da página dependem da versão final da extensão. Se a verificação da página for entregue, acrescente a "O que a extensão nunca faz": "Se o portal mudar, a extensão deixa de preencher e avisa."
-> TODO-VERIFY: se o repositório do GitHub for público, acrescente "Código aberto: https://github.com/clementiano9/efatura-rescue".
 
 ## Capturas de ecrã (5, 1280x800)
 
@@ -74,7 +80,6 @@ Use a página de teste com as faturas de exemplo. Não mostre um NIF, nome ou mo
 5. **Definições da extensão.** Opção dos totais diários e o texto "Não afiliado com a Autoridade Tributária".
    Legenda: `Sem contas, sem chaves. Só o NIF do comerciante e as proporções de IVA saem do navegador.`
 
-> TODO-VERIFY: os ecrãs 4 e 5 dependem do painel e das definições finais da extensão.
 
 ## Instruções de teste para o revisor
 
@@ -82,4 +87,4 @@ Escreva em inglês no campo de instruções de teste (os revisores trabalham em 
 
 ## Contacto de suporte
 
-`{{SUPPORT_EMAIL}}`
+`info@cre8ivepixellabs.com`

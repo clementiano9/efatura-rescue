@@ -1,5 +1,7 @@
 import { randomBytes } from "node:crypto";
-import { DEFAULT_FLAGS, JEV_KEEP_DAYS, MERCHANT_KEEP_MONTHS, laneLimits, waitSeconds, type Flags, type JevAnswers, type Lane, type Merchant, type NifLimits, type Pool, type Storage } from "./storage.ts";
+import { DEFAULT_FLAGS, JEV_KEEP_DAYS, MERCHANT_KEEP_MONTHS, UNLOCK_PENDING_DAYS, ZERO_PAY, unlockPurgeAt, dayOf, laneLimits, waitSeconds, type Flags, type JevAnswers, type Lane, type Merchant, type NifLimits, type PayStats, type Pool, type Storage, type Unlock, type UnlockStatus } from "./storage.ts";
+
+type UnlockRow = Unlock & { sessionId: string; createdAt: number; paidAt: number | null };
 
 type Job = { nif: string; lane: Lane; enqueuedAt: number; attempts: number; nextAttemptAt: number };
 
@@ -14,6 +16,8 @@ export class MemoryStorage implements Storage {
   installs = new Map<string, number>();
   spend = new Map<string, { calls: number; cost: number }>();
   events = new Map<string, number>();
+  unlocks = new Map<string, UnlockRow>();
+  payDaily = new Map<string, PayStats & { mailed: boolean }>();
 
   async getFlags() {
     return { ...this.flags };
@@ -54,6 +58,20 @@ export class MemoryStorage implements Storage {
 
   async nextNifJob(at: Date, lane: Lane) {
     return this.ordered(lane).find((j) => j.nextAttemptAt <= at.getTime())?.nif ?? null;
+  }
+
+  async dueNifJobs(at: Date, lane: Lane, limit: number) {
+    return this.ordered(lane).filter((j) => j.nextAttemptAt <= at.getTime()).slice(0, limit).map((j) => j.nif);
+  }
+
+  async nifDue(nif: string, at: Date) {
+    const job = this.queue.get(nif);
+    return job !== undefined && job.nextAttemptAt <= at.getTime();
+  }
+
+  async nifNextAttempt(nif: string) {
+    const job = this.queue.get(nif);
+    return job ? new Date(job.nextAttemptAt) : null;
   }
 
   async failNifJob(nif: string, _at: Date, retryAt: Date, maxAttempts: number) {
@@ -111,7 +129,91 @@ export class MemoryStorage implements Storage {
     }
   }
 
+  async getUnlock(hash: string) {
+    const row = this.unlocks.get(hash);
+    return row ? { status: row.status, season: row.season, activations: row.activations, sessionId: row.sessionId } : null;
+  }
+
+  async unlockStatusByPrefix(prefix: string, season: string): Promise<UnlockStatus | null> {
+    for (const [hash, row] of this.unlocks) if (hash.startsWith(prefix) && row.season === season) return row.status;
+    return null;
+  }
+
+  async startUnlock(hash: string, season: string, sessionId: string, at: Date) {
+    const row = this.unlocks.get(hash);
+    if (row?.status === "paid" || row?.status === "revoked") return row.status;
+    if (row) Object.assign(row, { sessionId, status: "pending" as const });
+    else this.unlocks.set(hash, { status: "pending", season, activations: 0, sessionId, createdAt: at.getTime(), paidAt: null });
+    return "ok" as const;
+  }
+
+  private payRow(day: string) {
+    let row = this.payDaily.get(day);
+    if (!row) this.payDaily.set(day, (row = { ...ZERO_PAY, mailed: false }));
+    return row;
+  }
+
+  async markPaid(hash: string, season: string, sessionId: string, at: Date, amountCents: number) {
+    const row = this.unlocks.get(hash);
+    if (row?.status === "paid" || row?.status === "revoked") return false;
+    if (row) Object.assign(row, { status: "paid" as const, sessionId, paidAt: at.getTime() });
+    else this.unlocks.set(hash, { status: "paid", season, activations: 0, sessionId, createdAt: at.getTime(), paidAt: at.getTime() });
+    const stats = this.payRow(dayOf(at.getTime()));
+    stats.paid += 1;
+    stats.sales_cents += amountCents;
+    return true;
+  }
+
+  async markFailed(hash: string) {
+    const row = this.unlocks.get(hash);
+    if (row?.status === "pending") row.status = "failed";
+  }
+
+  async revokeUnlock(hash: string, kind: "refunds" | "chargebacks", at: Date) {
+    const row = this.unlocks.get(hash);
+    if (!row || row.status === "revoked") return false;
+    row.status = "revoked";
+    this.payRow(dayOf(at.getTime()))[kind] += 1;
+    return true;
+  }
+
+  async activateUnlock(hash: string, max: number) {
+    const row = this.unlocks.get(hash);
+    if (!row || row.status !== "paid" || row.activations >= max) return null;
+    return ++row.activations;
+  }
+
+  async addPayStats(day: string, delta: Partial<PayStats>) {
+    const row = this.payRow(day);
+    for (const [k, n] of Object.entries(delta)) row[k as keyof PayStats] += n;
+  }
+
+  async getPayStats(day: string): Promise<PayStats> {
+    const { mailed: _mailed, ...stats } = this.payDaily.get(day) ?? { ...ZERO_PAY, mailed: false };
+    return stats;
+  }
+
+  async paidSessions(day: string) {
+    return [...this.unlocks.values()].filter((r) => r.status === "paid" && r.paidAt !== null && dayOf(r.paidAt) === day).sort((a, b) => a.paidAt! - b.paidAt!).map((r) => r.sessionId);
+  }
+
+  async claimSalesMail(day: string) {
+    const row = this.payRow(day);
+    if (row.mailed) return false;
+    row.mailed = true;
+    return true;
+  }
+
+  async releaseSalesMail(day: string) {
+    this.payRow(day).mailed = false;
+  }
+
   async cleanup(day: string, at: Date) {
+    const unlockFloor = at.getTime() - UNLOCK_PENDING_DAYS * 86_400_000;
+    for (const [hash, row] of this.unlocks) {
+      const unpaid = row.status === "pending" || row.status === "failed";
+      if (unpaid ? row.createdAt < unlockFloor : at.getTime() >= unlockPurgeAt(row.season)) this.unlocks.delete(hash);
+    }
     for (const k of this.installs.keys()) if (k.split("|")[0] < day) this.installs.delete(k);
     for (const d of this.salts.keys()) if (d < day) this.salts.delete(d);
     this.nifCalls = this.nifCalls.filter((t) => t > at.getTime() - 86_400_000);

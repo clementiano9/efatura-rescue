@@ -1,15 +1,16 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { EVENT_KEYS, EVENT_MAX } from "./app.ts";
+import { EVENT_CALL_MAX, EVENT_KEYS, EVENT_MAX } from "./app.ts";
 import { MemoryStorage } from "./memory.ts";
-import { validNif } from "./nif.ts";
+import { NifService, validNif } from "./nif.ts";
 import { waitSeconds } from "./storage.ts";
 import * as client from "../extension/lib/proxy.js";
 import { loadConfig } from "./config.ts";
 import { Guard, leadingZeroBits, signPass } from "./guard.ts";
-import { EXT_ID, INSTALL_A, INSTALL_B, NIF_1, NIF_2, ORIGIN, TEST_PASS_SECRET, installId, nifWith, setup, solvePow } from "./testkit.ts";
+import { EXT_ID, FLAGS, INSTALL_A, INSTALL_B, NIF_1, NIF_2, ORIGIN, TEST_PASS_SECRET, fakeUpstream, installId, nifWith, setup, solvePow } from "./testkit.ts";
 import { createHash } from "node:crypto";
 
 const mixed = { vatShares: { "6": 0.5, "23": 0.5 } };
+const quiet = () => spyOn(console, "log").mockImplementation(() => {});
 
 describe("request validation", () => {
   test("unknown fields at any level are rejected with 400 and flags", async () => {
@@ -27,7 +28,7 @@ describe("request validation", () => {
       expect(res.status).toBe(400);
       const body: any = await res.json();
       expect(body.error).toBe("bad_request");
-      expect(body.flags).toEqual({ decide: true, autofill: true, message: null });
+      expect(body.flags).toEqual(FLAGS);
     }
     expect(t.upstream.state.jevCalls).toHaveLength(0);
   });
@@ -64,7 +65,7 @@ describe("decisions", () => {
     expect(res.status).toBe(200);
     const body: any = await res.json();
     expect(body).toMatchObject({ code: "C11", confidence: 0.95, action: "auto", caes: ["93130"], caeKnown: true, cached: false });
-    expect(body.flags).toEqual({ decide: true, autofill: true, message: null });
+    expect(body.flags).toEqual(FLAGS);
 
     const sent = JSON.stringify(t.upstream.state.jevCalls[0].body);
     expect(sent).not.toContain(NIF_1);
@@ -153,7 +154,7 @@ describe("off switch and flags", () => {
     expect(res.status).toBe(503);
     const body: any = await res.json();
     expect(body.error).toBe("disabled");
-    expect(body.flags).toEqual({ decide: false, autofill: false, message: { pt: "Em manutenção", en: "Down for maintenance" } });
+    expect(body.flags).toEqual({ ...FLAGS, decide: false, autofill: false, message: { pt: "Em manutenção", en: "Down for maintenance" } });
     expect(t.upstream.state.jevCalls).toHaveLength(0);
     expect(t.upstream.state.nifCalls).toHaveLength(0);
   });
@@ -161,7 +162,7 @@ describe("off switch and flags", () => {
   test("DISABLED env overrides the table", async () => {
     const t = setup(new MemoryStorage(), { DISABLED: "1" });
     expect((await t.decide(t.payload(NIF_1, mixed))).status).toBe(503);
-    expect(((await (await t.call("/v1/flags")).json()) as any)).toEqual({ decide: false, autofill: false, message: null });
+    expect(((await (await t.call("/v1/flags")).json()) as any)).toEqual({ ...FLAGS, decide: false, autofill: false });
   });
 
   test("flags are booleans plus one message; anything else in the row is dropped", async () => {
@@ -169,7 +170,7 @@ describe("off switch and flags", () => {
     store.flags = { decide: true, autofill: false, message: { pt: "a", en: "b", selector: "#x" } as any };
     const t = setup(store);
     const flags: any = await (await t.call("/v1/flags")).json();
-    expect(Object.keys(flags).sort()).toEqual(["autofill", "decide", "message"]);
+    expect(Object.keys(flags).sort()).toEqual(["autofill", "decide", "freeAuto", "message", "pay", "price", "season"]);
     expect(flags.autofill).toBe(false);
     const body: any = await (await t.decide(t.payload(NIF_1, mixed))).json();
     expect(body.action).toBe("ask");
@@ -228,6 +229,21 @@ describe("nif.pt", () => {
     expect(t.upstream.state.nifCalls).toHaveLength(3);
   });
 
+  test("a 'Key necessary' placeholder is not saved as the merchant and the lookup is retried", async () => {
+    const t = setup(new MemoryStorage());
+    t.upstream.state.nifNeedsKey = true;
+    const spy = quiet();
+    const first: any = await (await t.decide(t.payload(NIF_1, mixed))).json();
+    spy.mockRestore();
+    expect(first.caeKnown).toBe(false);
+    expect(t.upstream.state.nifCalls).toEqual([NIF_1]);
+
+    t.upstream.state.nifNeedsKey = false;
+    t.clock.ms += 301_000;
+    const later: any = await (await t.decide(t.payload(NIF_1, mixed))).json();
+    expect(later).toMatchObject({ caeKnown: true, caes: ["93130"] });
+  });
+
   test("an invalid NIF is never sent to nif.pt", async () => {
     const t = setup(new MemoryStorage());
     const body: any = await (await t.decide(t.payload("500000001", mixed))).json();
@@ -248,6 +264,288 @@ describe("nif.pt", () => {
   });
 });
 
+describe("nif.pt inline lookup (NIFPT_PAID)", () => {
+  const paid = (env: Record<string, string> = {}, store = new MemoryStorage()) => ({ store, t: setup(store, { NIFPT_PAID: "true", ...env }) });
+  const body = async (t: ReturnType<typeof setup>, nif: string, install = INSTALL_A, opts: object = {}) => json(await t.decide(t.payload(nif, mixed), install, opts));
+
+  test("is off by default, and the Jev timeout leaves room for the inline budget", () => {
+    const cfg = loadConfig({ ALLOWED_EXTENSION_ID: EXT_ID, PASS_SECRET: TEST_PASS_SECRET });
+    expect(cfg).toMatchObject({ nifptPaid: false, nifptInlineMs: 2500, nifptPaidPerHour: 300, nifptPaidPerDay: 1000, nifptConcurrency: 4, nifptBreakerFailures: 5, nifptBreakerMinutes: 15, jevTimeoutMs: 15_000 });
+  });
+
+  test("two new merchants back to back are both answered with their CAE, one nif.pt call each", async () => {
+    const { t } = paid();
+    expect(await body(t, NIF_1)).toMatchObject({ caeKnown: true, caes: ["93130"] });
+    t.clock.ms += 1;
+    expect(await body(t, NIF_2)).toMatchObject({ caeKnown: true, caes: ["93130"] });
+    expect(t.upstream.state.nifCalls).toEqual([NIF_1, NIF_2]);
+  });
+
+  test("the same merchant asked by three decides at once costs one call", async () => {
+    const { t } = paid();
+    t.upstream.state.nifDelayMs = 30;
+    const answers = await Promise.all([INSTALL_A, INSTALL_B, installId(3)].map((install) => body(t, NIF_1, install)));
+    expect(answers.map((a) => a.caeKnown)).toEqual([true, true, true]);
+    expect(t.upstream.state.nifCalls).toEqual([NIF_1]);
+  });
+
+  test("a slow nif.pt call is not aborted: the client gets retryAfter, the call saves the merchant, the retry finds it", async () => {
+    const { store, t } = paid({ NIFPT_INLINE_MS: "50" });
+    t.upstream.state.nifDelayMs = 200;
+    const first = await body(t, NIF_1);
+    expect(first).toMatchObject({ caeKnown: false, action: "ask", caes: [] });
+    expect(first.retryAfter).toBeGreaterThanOrEqual(30);
+    expect(store.merchants.size).toBe(0);
+
+    await Bun.sleep(300);
+    expect(await body(t, NIF_1)).toMatchObject({ caeKnown: true, caes: ["93130"] });
+    expect(t.upstream.state.nifCalls).toEqual([NIF_1]);
+    expect(store.queue.size).toBe(0);
+  });
+
+  test("when every call slot is taken the merchant waits in the queue until the pump picks it up", async () => {
+    const { store, t } = paid({ NIFPT_INLINE_MS: "50", NIFPT_CONCURRENCY: "1" });
+    t.upstream.state.nifDelayMs = 200;
+    await body(t, NIF_1);
+    const second = await body(t, NIF_2);
+    expect(second.caeKnown).toBe(false);
+    expect(t.upstream.state.nifCalls).toEqual([NIF_1]);
+    expect(store.queue.has(NIF_2)).toBe(true);
+
+    await Bun.sleep(300);
+    t.upstream.state.nifDelayMs = 0;
+    await t.app.nif.pump();
+    expect(t.upstream.state.nifCalls).toEqual([NIF_1, NIF_2]);
+    expect(store.queue.size).toBe(0);
+    expect((await body(t, NIF_2)).caeKnown).toBe(true);
+  });
+
+  test("the circuit breaker stops inline lookups and the pump after repeated failures, and closes again after its pause", async () => {
+    const spy = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const { t } = paid({ NIFPT_BREAKER_FAILURES: "2", NIFPT_BREAKER_MINUTES: "15" });
+      t.upstream.state.nifDown = true;
+      const nifs = ["50000020", "50000021", "50000022"].map(nifWith);
+      await body(t, nifs[0]);
+      await body(t, nifs[1]);
+      expect(t.upstream.state.nifCalls).toHaveLength(2);
+      expect(spy.mock.calls.filter((c) => String(c[0]).includes("paused"))).toHaveLength(1);
+
+      expect((await body(t, nifs[2])).caeKnown).toBe(false);
+      t.clock.ms += 301_000;
+      t.upstream.state.nifDown = false;
+      await t.app.nif.pump();
+      expect(t.upstream.state.nifCalls).toHaveLength(2);
+
+      t.clock.ms += 15 * 60_000;
+      await t.app.nif.pump();
+      expect(t.upstream.state.nifCalls).toHaveLength(5);
+      expect((await body(t, nifs[0])).caeKnown).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test("a reply without a records object is never cached; an empty records object is a merchant without CAE", async () => {
+    const spy = quiet();
+    const { store, t } = paid();
+    t.upstream.state.nifReply = () => ({ result: "success" });
+    expect((await body(t, NIF_1)).caeKnown).toBe(false);
+    t.upstream.state.nifReply = () => ({ result: "success", records: [] });
+    t.clock.ms += 301_000;
+    expect((await body(t, NIF_1)).caeKnown).toBe(false);
+    expect(store.merchants.size).toBe(0);
+
+    t.upstream.state.nifReply = () => ({ result: "success", records: {} });
+    t.clock.ms += 301_000;
+    expect(await body(t, NIF_1)).toMatchObject({ caeKnown: true, caes: [] });
+    expect(store.merchants.get(NIF_1)).toEqual({ name: "", caes: [], activity: "" });
+    spy.mockRestore();
+  });
+
+  test("past the daily cap the merchant is queued and nif.pt is not called", async () => {
+    const { store, t } = paid({ NIFPT_PAID_PER_DAY: "2" });
+    const nifs = ["50000030", "50000031", "50000032"].map(nifWith);
+    for (const nif of nifs) {
+      t.clock.ms += 1;
+      await body(t, nif);
+    }
+    expect(t.upstream.state.nifCalls).toEqual(nifs.slice(0, 2));
+    expect(store.queue.has(nifs[2])).toBe(true);
+    expect((await body(t, nifs[2])).retryAfter).toBeGreaterThan(3000);
+  });
+
+  test("the per-install queue allowance is charged once per new merchant, however often it is asked again", async () => {
+    const { t } = paid({ NIFPT_INLINE_MS: "50", NIF_ENQ_NEW_INSTALL: "1" });
+    t.upstream.state.nifDelayMs = 200;
+    const opts = { passAgeDays: 0 };
+    expect(await body(t, NIF_1, installId(1), opts)).toMatchObject({ caeKnown: false });
+    expect((await body(t, NIF_1, installId(1), opts)).limited).toBeUndefined();
+    expect(await body(t, NIF_2, installId(1), opts)).toMatchObject({ limited: "install" });
+    await Bun.sleep(300);
+    expect((await body(t, NIF_1, installId(1), opts)).caeKnown).toBe(true);
+    expect(t.upstream.state.nifCalls).toEqual([NIF_1]);
+  });
+
+  test("a due backlog cannot take every call slot: a new merchant is still answered inline", async () => {
+    const { store, t } = paid();
+    t.upstream.state.nifDelayMs = 100;
+    for (let i = 0; i < 6; i++) await store.enqueueNif(nifWith(String(50000100 + i)), new Date(t.clock.ms - 60_000), "known", 100);
+    expect(await body(t, NIF_1)).toMatchObject({ caeKnown: true, caes: ["93130"] });
+  });
+
+  test("paid mode refuses to start without a nif.pt key, and the inline path makes no call without one", async () => {
+    expect(() => loadConfig({ ALLOWED_EXTENSION_ID: EXT_ID, PASS_SECRET: TEST_PASS_SECRET, NIFPT_PAID: "true" })).toThrow(/NIFPT_KEY/);
+    expect(() => loadConfig({ ALLOWED_EXTENSION_ID: EXT_ID, PASS_SECRET: TEST_PASS_SECRET, NIFPT_PAID: "true", NIFPT_KEY: "k" })).not.toThrow();
+
+    const store = new MemoryStorage();
+    const up = fakeUpstream();
+    const cfg = { ...loadConfig({ ALLOWED_EXTENSION_ID: EXT_ID, PASS_SECRET: TEST_PASS_SECRET, NIFPT_PAID: "true", NIFPT_KEY: "k" }), nifptKey: undefined };
+    const resolved = await new NifService(store, cfg, up.fetcher, () => 1).resolve(NIF_1, "known");
+    expect(resolved).toHaveProperty("retryAfter");
+    expect(up.state.nifCalls).toHaveLength(0);
+  });
+
+  test("retryAfter reaches the row's next attempt after a failure and the end of a breaker pause", async () => {
+    const spy = quiet();
+    try {
+      const { t } = paid({ NIFPT_BREAKER_FAILURES: "2" });
+      t.upstream.state.nifDown = true;
+      await body(t, NIF_1);
+      t.clock.ms += 1000;
+      const again = await body(t, NIF_1);
+      expect(again.retryAfter).toBeGreaterThanOrEqual(300);
+      expect(again.retryAfter).toBeLessThan(400);
+
+      await body(t, NIF_2);
+      t.clock.ms += 1000;
+      const paused = await body(t, nifWith("50000060"));
+      expect(paused.retryAfter).toBeGreaterThanOrEqual(15 * 60 - 5);
+      expect(paused.retryAfter).toBeLessThanOrEqual(3600);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test("a storage error is logged and retried later but does not count toward the breaker", async () => {
+    class FlakySave extends MemoryStorage {
+      failSaves = 1;
+      async saveMerchant(...args: Parameters<MemoryStorage["saveMerchant"]>) {
+        if (this.failSaves-- > 0) throw new Error("db down");
+        return super.saveMerchant(...args);
+      }
+    }
+    const spy = quiet();
+    try {
+      const store = new FlakySave();
+      const { t } = paid({ NIFPT_BREAKER_FAILURES: "1" }, store);
+      expect((await body(t, NIF_1)).caeKnown).toBe(false);
+      expect(spy.mock.calls.at(-1)).toEqual(["nif.pt lookup failed:", "storage error"]);
+      expect(store.queue.get(NIF_1)?.attempts).toBe(1);
+      expect((await body(t, NIF_2)).caeKnown).toBe(true);
+      expect(spy.mock.calls.some((c) => String(c[0]).includes("paused"))).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test("the breaker logs once when it opens, then lets one probe call through after the pause", async () => {
+    const spy = quiet();
+    try {
+      const { t } = paid({ NIFPT_BREAKER_FAILURES: "2", NIFPT_BREAKER_MINUTES: "15" });
+      const paused = () => spy.mock.calls.filter((c) => String(c[0]).includes("paused")).length;
+      t.upstream.state.nifDown = true;
+      t.upstream.state.nifDelayMs = 30;
+      await Promise.all(["50000070", "50000071", "50000072", "50000073"].map((n) => body(t, nifWith(n), INSTALL_A)));
+      expect(t.upstream.state.nifCalls).toHaveLength(4);
+      expect(paused()).toBe(1);
+
+      t.clock.ms += 15 * 60_000;
+      const calls = () => t.upstream.state.nifCalls.length;
+      const probes = await Promise.all(["50000080", "50000081", "50000082"].map((n) => body(t, nifWith(n))));
+      expect(probes.every((p) => p.caeKnown === false)).toBe(true);
+      expect(calls()).toBe(5);
+      expect(paused()).toBe(2);
+      expect((await body(t, nifWith("50000083"))).caeKnown).toBe(false);
+      expect(calls()).toBe(5);
+
+      t.clock.ms += 15 * 60_000;
+      t.upstream.state.nifDown = false;
+      t.upstream.state.nifDelayMs = 0;
+      expect((await body(t, nifWith("50000084"))).caeKnown).toBe(true);
+      expect((await body(t, nifWith("50000085"))).caeKnown).toBe(true);
+      expect(calls()).toBeGreaterThan(5);
+      expect(paused()).toBe(2);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test("one pump run drains more than the concurrency, up to 20 jobs", async () => {
+    const { store, t } = paid();
+    t.upstream.state.nifDelayMs = 10;
+    for (let i = 0; i < 25; i++) await store.enqueueNif(nifWith(String(50000200 + i)), new Date(t.clock.ms + i), "known", 100);
+    t.clock.ms += 100;
+    await t.app.nif.pump();
+    expect(t.upstream.state.nifCalls).toHaveLength(20);
+    expect(store.queue.size).toBe(5);
+  });
+
+  test("an anonymous caller never starts a lookup", async () => {
+    const { t } = paid();
+    expect(await body(t, NIF_1, INSTALL_A, { pass: null })).toMatchObject({ caeKnown: false, limited: "pass" });
+    expect(t.upstream.state.nifCalls).toHaveLength(0);
+  });
+});
+
+describe("nif.pt logging", () => {
+  test("the credit balance is logged at most once an hour, never with a NIF", async () => {
+    const spy = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const t = setup(new MemoryStorage(), { NIFPT_PAID: "true" });
+      t.upstream.state.nifReply = (nif) => ({ result: "success", credits: { month: 41 }, records: { [nif]: { title: "Test Gym SA", cae: ["93130"] } } });
+      const credits = () => spy.mock.calls.filter((c) => c[0] === "nif.pt credits");
+      for (const nif of ["50000040", "50000041", "50000042"].map(nifWith)) {
+        t.clock.ms += 1000;
+        await t.decide(t.payload(nif, mixed));
+      }
+      expect(credits()).toHaveLength(1);
+      expect(JSON.stringify(credits())).not.toMatch(/5000004/);
+      t.clock.ms += 3_600_000;
+      await t.decide(t.payload(nifWith("50000043"), mixed));
+      expect(credits()).toHaveLength(2);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test("a failed lookup logs a fixed reason only, never the NIF or nif.pt's message", async () => {
+    const spy = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const t = setup(new MemoryStorage());
+      const replies: [unknown, string][] = [
+        [{ result: "error", message: `limit reached for ${NIF_1}` }, "refused"],
+        [{ result: "success", message: "Key necessary" }, "needs key"],
+        [{ result: "success" }, "bad reply"],
+      ];
+      for (const [reply, reason] of replies) {
+        t.upstream.state.nifReply = () => reply;
+        t.clock.ms += 301_000;
+        await t.decide(t.payload(NIF_1, mixed));
+        expect(spy.mock.calls.at(-1)).toEqual(["nif.pt lookup failed:", reason]);
+      }
+      t.upstream.state.nifReply = null;
+      t.upstream.state.nifDown = true;
+      t.clock.ms += 301_000;
+      await t.decide(t.payload(nifWith("50000050"), mixed));
+      expect(spy.mock.calls.at(-1)).toEqual(["nif.pt lookup failed:", "http 500"]);
+      expect(JSON.stringify(spy.mock.calls)).not.toMatch(new RegExp(`${NIF_1}|limit reached`));
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
 describe("failure handling", () => {
   test("Jev down: 503 upstream with flags, and the failure is not cached", async () => {
     const t = setup(new MemoryStorage());
@@ -256,7 +554,7 @@ describe("failure handling", () => {
     expect(res.status).toBe(503);
     const body: any = await res.json();
     expect(body.error).toBe("upstream");
-    expect(body.flags).toEqual({ decide: true, autofill: true, message: null });
+    expect(body.flags).toEqual(FLAGS);
     expect(body).not.toHaveProperty("code");
 
     t.upstream.state.jevDown = false;
@@ -299,7 +597,7 @@ describe("events", () => {
     expect(store.events.get(`${day}|runs_started`)).toBe(3);
     expect(store.events.get(`${day}|rows_filled`)).toBe(49);
     expect(store.events.has(`${day}|second_pass`)).toBe(false);
-    expect(EVENT_KEYS).toHaveLength(9);
+    expect(EVENT_KEYS).toHaveLength(31);
     await send(t, { v: 1, day, counts: { installs: 4, uninstalls: 1 } });
     expect(store.events.get(`${day}|installs`)).toBe(4);
   });
@@ -460,7 +758,7 @@ describe("abuse: registration and proof of work", () => {
     const body = await json(res);
     expect(body.since).toBe("2026-10-27");
     expect(body.pass).toMatch(/^2026-10-27\.[\w-]{43}$/);
-    expect(body.flags).toEqual({ decide: true, autofill: true, message: null });
+    expect(body.flags).toEqual(FLAGS);
     expect(Object.keys(body).sort()).toEqual(["flags", "pass", "since"]);
     const decided = await t.decide(t.payload(NIF_1, mixed), INSTALL_B, { pass: body.pass });
     expect(decided.status).toBe(200);
@@ -650,7 +948,7 @@ describe("abuse: passes", () => {
       expect([name, res.status]).toEqual([name, 401]);
       const body = await json(res);
       expect([name, body.error]).toEqual([name, "bad_pass"]);
-      expect(body.flags).toEqual({ decide: true, autofill: true, message: null });
+      expect(body.flags).toEqual(FLAGS);
     }
     expect(t.upstream.state.jevCalls).toHaveLength(0);
     expect(t.upstream.state.nifCalls).toHaveLength(0);
@@ -1124,7 +1422,7 @@ describe("abuse: review fixes", () => {
 
   test("events: one network bucket cannot add more than 200,000 to the totals in a day", () => {
     const t = setup(new MemoryStorage());
-    expect(EVENT_MAX * EVENT_KEYS.length * t.config.eventsPerBucket).toBeLessThanOrEqual(200_000);
+    expect(EVENT_CALL_MAX * t.config.eventsPerBucket).toBeLessThanOrEqual(200_000);
     expect(EVENT_MAX).toBeGreaterThanOrEqual(500);
   });
 

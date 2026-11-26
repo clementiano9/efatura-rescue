@@ -10,13 +10,13 @@ web
 Chrome extension, Manifest V3, vanilla JS (`extension/`). Marketing home page is a single static HTML page.
 
 ## Users
-- **Portuguese IRS filer:** logs into e-Fatura every February, finds dozens of pending invoices ("faturas com informação pendente"), and clicks a category button per invoice because the portal has no bulk edit. Wants the deductions without the clicking, and wants to stay the one who submits.
+- **Portuguese IRS filer:** logs into e-Fatura every February, finds dozens of pending invoices ("faturas com informação pendente"), and clicks a category button per invoice because neither the portal nor the e-fatura app has bulk edit. Wants the deductions without the clicking, and wants to stay the one who submits.
 
 ## Product Purpose
 e-Fatura Rescue runs on the portal's "resolver pendências" page. It reads each pending invoice, fetches its VAT lines, looks up the merchant's activity (nif.pt CAE), and asks Jev to pick one of the 16 portal categories. Above 0.8 confidence it presses the category button; below, it marks the row amber with the best guess and runner-up. The user checks amber rows and presses Submeter.
 
 ## Positioning
-Competitors either suggest (Otimiza.pt: CSV upload, €5 per analysis, you still click each invoice) or apply rules you wrote yourself (Lazy eFatura, faturas-bot). Nobody decides the category and applies it in the portal. Jev (TypeSafe AI's classifier) decides; plain code fetches, looks up and narrows.
+Competitors either suggest (Otimiza.pt: CSV upload, €5 per analysis, you still click each invoice) or apply rules you wrote yourself (Lazy eFatura, faturas-bot). The tax authority's own free [e-fatura app](https://apps.apple.com/pt/app/e-fatura/id887477687) (Android and iOS, since 2020) is the portal on a phone: you still pick a category for each invoice, one tap at a time. Filers who only use the app can't run a desktop Chrome extension, and the app is where the tax authority would ship auto-sorting if it ever does. Nobody decides the category and applies it in the portal. Jev (TypeSafe AI's classifier) decides; plain code fetches, looks up and narrows.
 
 ## Brand Commitments
 - Name: **e-Fatura Rescue**, credited "decisions by Jev".

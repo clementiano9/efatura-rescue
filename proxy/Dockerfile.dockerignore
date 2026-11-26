@@ -6,3 +6,5 @@ proxy/*.test.ts
 proxy/testkit.ts
 proxy/bun.lock
 proxy/README.md
+proxy/.env
+proxy/.env.*

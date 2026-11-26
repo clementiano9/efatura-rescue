@@ -11,6 +11,14 @@
   const entries = new Map(); // idDocumento → { inv, decision, status, code, note, autoFilled, autoCode, corrected }
   let started = false;
   let flags = (await send({ type: "flags" }))?.flags ?? { decide: true, autofill: true, message: null };
+  // Season pass state from the background worker. Everything below that uses it does nothing while flags.pay is off.
+  let license = { paid: false, pending: null, asked: false };
+  let runDone = false;
+  let askDone = false;
+  let payFailed = false;
+  let limitReported = false;
+  let paywallReported = false;
+  send({ type: "event", name: "portal_opened" });
 
   injectStyles();
   const panel = buildPanel();
@@ -26,6 +34,7 @@
         : null;
   if (offMessage) {
     console.log("page check or flag: nothing automatic", check.reason ?? "flag");
+    if (!check.ok) send({ type: "event", name: "pagecheck_failed" });
     panel.start.hidden = true;
     panel.status.textContent = offMessage;
     return;
@@ -114,9 +123,68 @@
     e.decision = d;
     if (!d.ok) { e.status = "error"; e.note = M.errorMessage(d.reason, lang); }
     else if (!Object.hasOwn(L.CATEGORIES, d.code)) { e.status = "error"; e.note = M.errorMessage("bad_response", lang); }
-    else if (e.status !== "user") { e.code = d.code; e.status = d.action === "auto" && flags.autofill ? "apply" : "ask"; }
+    else if (e.status !== "user") {
+      e.code = d.code;
+      const auto = d.action === "auto" && flags.autofill;
+      const allowed = auto && (await mayAutoFill(id, d));
+      if (e.status !== "user") {
+        e.paywalled = auto && !allowed;
+        e.status = auto && allowed ? "apply" : "ask";
+      }
+    }
     if (e.status === "apply") click(id, e.code);
     paintRow(id);
+    paintPanel();
+  }
+
+  // With payments on, an automatic fill takes one of the season's free slots (one per invoice, so a re-run costs nothing).
+  // A paid pass, a user's own keys and payments being off all let it through. Past the limit the row keeps its best guess and "Usar".
+  async function mayAutoFill(id, d) {
+    if (flags.pay !== true || d.byok) return true;
+    const res = await send({ type: "license-claim", id, autoAllowed: d.autoAllowed !== false });
+    if (!res) return true;
+    if (res.paid) license.paid = true;
+    if (!res.allowed && !limitReported) {
+      limitReported = true;
+      send({ type: "event", name: "free_limit" });
+    }
+    return res.allowed;
+  }
+
+  // After payment the rows held back at the limit are filled from the answers already received.
+  function releasePaywalled() {
+    for (const e of entries.values()) {
+      if (!e.paywalled || e.status !== "ask") continue;
+      e.paywalled = false;
+      e.status = "apply";
+      click(e.inv.id, e.code);
+      paintRow(e.inv.id);
+    }
+    reportRun();
+  }
+
+  async function refreshLicense(poll = false) {
+    const s = await send({ type: poll ? "license-poll" : "license-status" });
+    if (!s) return;
+    license = s;
+    if (license.paid && flags.pay === true) releasePaywalled();
+    paintPanel();
+  }
+
+  async function startCheckout() {
+    panel.unlock.disabled = true;
+    send({ type: "event", name: "checkout_click" });
+    const res = await send({ type: "checkout", lang });
+    panel.unlock.disabled = false;
+    payFailed = !res?.ok;
+    await refreshLicense();
+    paintPanel();
+  }
+
+  function answerWouldPay(answer) {
+    askDone = true;
+    license.asked = true;
+    send({ type: "would-pay", answer });
     paintPanel();
   }
 
@@ -176,7 +244,7 @@
     }));
     // Second pass: an amber row is asked again once more of its merchant's invoices are settled.
     // Confident rows are left alone: the same shop can sell a meal and a loaf of bread.
-    const again = [...entries.values()].filter((e) => e.status === "ask" && settledHistory(e).length > (e.historyCount ?? 0));
+    const again = [...entries.values()].filter((e) => e.status === "ask" && !e.paywalled && settledHistory(e).length > (e.historyCount ?? 0));
     if (again.length) await run(again.map((e) => e.inv.id), limit, true);
   }
 
@@ -185,10 +253,15 @@
     reportRun();
   }
 
-  let reported = { shown: 0, filled: 0, answered: 0 };
+  let reported = { shown: 0, filled: 0, answered: 0, review: 0 };
   function reportRun() {
     const all = [...entries.values()];
-    const now = { shown: all.length, filled: all.filter((e) => e.autoFilled).length, answered: all.filter((e) => e.decision?.ok && !e.autoFilled).length };
+    const now = {
+      shown: all.length,
+      filled: all.filter((e) => e.autoFilled).length,
+      answered: all.filter((e) => e.decision?.ok && !e.autoFilled).length,
+      review: all.filter((e) => e.status === "ask" && e.decision?.ok && !e.paywalled).length,
+    };
     const data = Object.fromEntries(Object.keys(now).map((k) => [k, now[k] - reported[k]]));
     reported = now;
     if (Object.values(data).some(Boolean)) send({ type: "event", name: "run_end", data });
@@ -234,9 +307,11 @@
     panel.go.disabled = true;
     panel.go.textContent = t("panel_sorting");
     paintPanel();
-    send({ type: "event", name: "run_start", data: { pending: pendingTotal() } });
+    send({ type: "event", name: "run_start", data: { pending: pendingTotal(), season: flags.season } });
     showAllRows();
     await runAndReport(scanRows());
+    send({ type: "event", name: "run_complete" });
+    runDone = true;
     panel.start.hidden = true;
     paintPanel();
   }
@@ -262,7 +337,12 @@
     const filled = [...entries.values()].filter((e) => e.autoFilled);
     const changed = filled.filter((e) => !e.correctedSent && (e.corrected || rowDiffers(e)));
     changed.forEach((e) => (e.correctedSent = true));
-    send({ type: "event", name: "submit_after_run", data: { autofilled: filled.length, corrected: changed.length } });
+    const correctedTo = {};
+    for (const e of changed) {
+      const to = document.getElementById(`documento_${e.inv.id}`)?.querySelector(".selecaoSector button.active")?.value;
+      if (to && to !== e.autoCode && Object.hasOwn(L.CATEGORIES, to)) correctedTo[to] = (correctedTo[to] ?? 0) + 1;
+    }
+    send({ type: "event", name: "submit_after_run", data: { autofilled: filled.length, corrected: changed.length, correctedTo } });
   }, true);
 
   function rowDiffers(e) {
@@ -311,24 +391,36 @@
       tr.classList.add("efr-auto");
       reasonControls(e.code, `${e.accepted ? `${t("row_your_choice")} · ` : ""}${t("row_jev", { pct })} `);
     } else if (e.status === "user") { tr.classList.add("efr-auto"); note.append(t("row_your_choice")); }
+    else if (lookingUp(e)) { tr.classList.add("efr-busy"); note.append(M.msg("merchant_pending", lang)); }
     else if (e.status === "ask") {
       tr.classList.add("efr-ask");
       const [, second] = Object.entries(d.probabilities).filter(([c]) => Object.hasOwn(L.CATEGORIES, c)).sort((a, b) => b[1] - a[1]);
       const alt = second ? t("row_runner_up", { name: L.CATEGORIES[second[0]].name, pct: Math.round(second[1] * 100) }) : "";
-      note.append(h("b", {}, t("row_check_receipt")), ` ${t("row_best_guess", { name, pct })}${alt}.${d.caeKnown ? "" : ` ${M.msg("merchant_pending", lang)}`} `);
+      note.append(h("b", {}, t(e.paywalled ? "row_free_limit" : "row_check_receipt")), ` ${t("row_best_guess", { name, pct })}${alt}.${d.caeKnown ? "" : ` ${M.msg("merchant_pending", lang)}`} `);
       const apply = h("button", { type: "button", className: "efr-apply" }, t("row_use", { name }));
-      apply.addEventListener("click", () => { e.accepted = true; click(id, e.code); paintRow(id); paintPanel(); });
+      apply.addEventListener("click", () => {
+        send({ type: "event", name: "usar_click" });
+        e.accepted = true;
+        click(id, e.code);
+        paintRow(id);
+        paintPanel();
+      });
       reasonControls(e.code, apply, " ");
     } else if (e.status === "mismatch" || e.status === "error") { tr.classList.add("efr-ask"); note.append(e.note ?? ""); }
     else return;
     tr.cells[0].append(note);
   }
 
+  // The merchant is still queued for a register lookup, so there is no real guess to show yet.
+  function lookingUp(e) {
+    return e.status === "ask" && !e.decision?.caeKnown && !(e.decision?.confidence > 0);
+  }
+
   function paintPanel() {
     const all = [...entries.values()];
     const is = (...s) => all.filter((e) => s.includes(e.status));
     const done = is("applied", "user");
-    const asks = is("ask", "mismatch", "error");
+    const asks = is("ask", "mismatch", "error").filter((e) => !lookingUp(e));
     const ready = L.deduction(done.map((e) => ({ inv: e.inv, code: e.code })));
     const waiting = L.deduction([...done, ...is("ask")].map((e) => ({ inv: e.inv, code: e.code }))) - ready;
     const total = pendingTotal();
@@ -344,8 +436,38 @@
       if (s?.byok && s.queued) bits.push(t("nifpt_queued", { n: s.queued }));
       if (!flags.autofill || flags.message) bits.push(M.flagMessage(flags, lang) ?? M.msg("portal_changed", lang));
       if (total > all.length && started) bits.push(t("more_pages"));
+      if (payFailed) bits.push(t("pay_failed"));
       panel.status.textContent = bits.join(" ");
+      paintPay(s);
     });
+  }
+
+  // The unlock line, the pending state and the one-time "would you pay" question. All hidden unless payments are on.
+  function paintPay(s) {
+    const on = flags.pay === true && !s?.byok && started;
+    panel.pay.hidden = !on;
+    if (!on) return;
+    const price = I.money(flags.price ?? 3.99);
+    const season = t("season_label", { season: license.season ?? flags.season ?? "2027", year: Number(license.season ?? flags.season ?? 2027) - 1 });
+    const left = [...entries.values()].filter((e) => e.paywalled && e.status === "ask").length;
+    const showCta = !license.paid && left > 0;
+    panel.unlock.hidden = !showCta;
+    if (showCta) {
+      panel.unlock.textContent = t(left === 1 ? "pay_cta_one" : "pay_cta", { n: left, price });
+      if (!paywallReported) {
+        paywallReported = true;
+        send({ type: "event", name: "paywall_shown" });
+      }
+    }
+    panel.paynote.textContent = license.paid ? t("pay_active", { season }) : showCta ? t("pay_note", { season }) : "";
+    const waiting = Boolean(license.pending?.sawPending);
+    panel.pending.hidden = license.paid || !waiting;
+    const showAsk = runDone && entries.size > 0 && !license.paid && !waiting && (!license.asked || askDone);
+    panel.ask.hidden = !showAsk;
+    if (showAsk) {
+      panel.q.textContent = askDone ? t("would_pay_thanks") : t("would_pay_q", { price });
+      panel.yes.hidden = panel.no.hidden = askDone;
+    }
   }
 
   function buildPanel() {
@@ -376,6 +498,14 @@
       .stats b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; } .stats span { font-size: 11px; color: var(--muted); }
       .money { margin-top: 10px; } .money b { margin-right: 6px; font-size: 22px; color: var(--green); font-variant-numeric: tabular-nums; }
       .money small { display: block; font-size: 12px; color: var(--amber); }
+      .pay { display: grid; gap: 6px; margin-top: 10px; } .pay p { margin: 0; font-size: 12px; color: var(--muted); } .pay p:empty { display: none; }
+      .unlock { width: 100%; padding: 7px 10px; font: inherit; font-weight: 600; color: #fff; background: var(--green); border: 1px solid var(--green-dark); border-radius: 4px; cursor: pointer; }
+      .unlock:hover { background: var(--green-dark); } .unlock:disabled { opacity: .7; cursor: progress; }
+      .pay .pending { color: var(--amber); }
+      .check { padding: 0; font: inherit; color: inherit; background: none; border: 0; text-decoration: underline; cursor: pointer; }
+      .ask { display: flex; align-items: center; gap: 6px; font-size: 12px; } .ask .q { flex: 1; }
+      .mini { padding: 2px 10px; font: inherit; font-weight: 600; color: var(--green); background: #fff; border: 1px solid var(--green); border-radius: 4px; cursor: pointer; }
+      .mini:hover { background: #e3efe9; }
       .status { margin: 8px 0 0; font-size: 12px; color: var(--amber); } .status:empty { display: none; }
       .legal { margin: 10px 0 0; font-size: 10.5px; line-height: 1.3; color: var(--muted); }
       [hidden] { display: none !important; }
@@ -389,7 +519,15 @@
       </header>
       <div class="body">
         <div class="start"><span class="count"></span><button class="go">${t("panel_sort")}</button></div>
-        <div class="results" hidden><div class="stats"></div><div class="money"></div></div>
+        <div class="results" hidden>
+          <div class="stats"></div><div class="money"></div>
+          <div class="pay" hidden>
+            <button class="unlock" hidden></button>
+            <p class="paynote"></p>
+            <p class="pending" hidden><span>${t("pay_pending")}</span> <button class="check">${t("pay_check")}</button></p>
+            <div class="ask" hidden><span class="q"></span><button class="mini yes">${t("would_pay_yes")}</button><button class="mini no">${t("would_pay_no")}</button></div>
+          </div>
+        </div>
         <p class="status"></p>
         <p class="legal">${t("not_affiliated")}</p>
       </div>
@@ -397,13 +535,20 @@
     document.body.append(host);
     const $ = (s) => root.querySelector(s);
     $(".go").addEventListener("click", sort);
+    $(".unlock").addEventListener("click", startCheckout);
+    $(".check").addEventListener("click", () => refreshLicense(true));
+    $(".yes").addEventListener("click", () => answerWouldPay(true));
+    $(".no").addEventListener("click", () => answerWouldPay(false));
     $(".settings").addEventListener("click", () => chrome.runtime.sendMessage({ type: "open-options" }));
     $(".min").addEventListener("click", () => {
       const small = $(".p").classList.toggle("small");
       $(".min").setAttribute("aria-expanded", String(!small));
       $(".min").title = small ? t("panel_expand") : t("panel_collapse");
     });
-    return { go: $(".go"), start: $(".start"), count: $(".count"), results: $(".results"), stats: $(".stats"), money: $(".money"), status: $(".status") };
+    return {
+      go: $(".go"), start: $(".start"), count: $(".count"), results: $(".results"), stats: $(".stats"), money: $(".money"), status: $(".status"),
+      pay: $(".pay"), unlock: $(".unlock"), paynote: $(".paynote"), pending: $(".pending"), ask: $(".ask"), q: $(".q"), yes: $(".yes"), no: $(".no"),
+    };
   }
 
   function injectStyles() {
@@ -424,5 +569,14 @@
     document.head.append(s);
   }
 
+  // The pass arrives through storage (the background worker polls for it), so no message is needed to hear about it.
+  chrome.storage.onChanged.addListener((changes) => {
+    if (["paidToken", "pendingUnlock", "unlockError"].some((k) => k in changes)) refreshLicense();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && license.pending) refreshLicense(true);
+  });
+
   paintPanel();
+  refreshLicense();
 })();

@@ -1,7 +1,6 @@
 import { createApp } from "./app.ts";
 import { loadConfig } from "./config.ts";
 import { PostgresStorage } from "./postgres.ts";
-import { NifService } from "./nif.ts";
 import { dayOf } from "./storage.ts";
 
 function fatal(message: string): never {
@@ -22,14 +21,14 @@ if (!config.openrouterKey) fatal("OPENROUTER_KEY is required");
 const storage = PostgresStorage.connect(databaseUrl);
 const app = createApp({ storage, config });
 app.guard.startTimer();
-const nifWorker = new NifService(storage, config, fetch, Date.now);
 
 const port = Number(process.env.PORT ?? 8080);
-Bun.serve({ port, hostname: "0.0.0.0", maxRequestBodySize: 8 * 1024, development: false, fetch: app, error: () => new Response(null, { status: 500 }) });
+Bun.serve({ port, hostname: "0.0.0.0", maxRequestBodySize: 64 * 1024, idleTimeout: 30, development: false, fetch: app, error: () => new Response(null, { status: 500 }) });
 
 const tidy = () => storage.cleanup(dayOf(Date.now()), new Date()).catch(() => {});
-setInterval(() => nifWorker.pump().catch(() => {}), 20_000);
+setInterval(() => app.nif.pump().catch(() => {}), 20_000);
 setInterval(tidy, 3_600_000);
+setInterval(() => app.pay.dailyReport().catch(() => {}), 600_000);
 tidy();
 
 process.on("uncaughtException", (e) => console.error(`fatal: ${e.message}`));

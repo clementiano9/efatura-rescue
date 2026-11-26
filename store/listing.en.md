@@ -1,6 +1,6 @@
 # Chrome Web Store listing (en)
 
-Second listing language: English. Suggested category: Productivity → Tools. Price: free this season.
+Second listing language: English. Suggested category: Productivity → Tools. Price: free up to 25 auto-fills per season; IRS 2027 season pass for €3.99, in one payment.
 
 ## Name
 
@@ -25,7 +25,7 @@ e-Fatura Rescue does this work on the "resolver pendências" page:
 
 • It reads each pending invoice and its VAT lines.
 • It looks up the merchant's registered activity (CAE).
-• It picks one of the portal's 16 categories with Jev, TypeSafe AI's classifier.
+• It picks one of the portal's 16 categories with Jev, the AI classifier.
 • When confidence is above 80%, it presses that category's button.
 • When it is not sure, it marks the row amber with its best guess and the runner-up. The choice is yours.
 
@@ -34,28 +34,34 @@ What the extension never does
 • It never presses "Todas" on the same-sector pop-up. It answers "Só esta".
 • It presses a button only if the button's label matches the expected category.
 • It does not change a row you already set by hand. Your pick always wins.
+• If the portal changes, it stops filling in and tells you.
 
 Limits to know
 • The portal shows at most the 50 most recent pending invoices. If you have more, run it again after you submit.
-• New merchants need a nif.pt lookup. Those rows can stay amber, and are checked again when the lookup arrives.
+• New merchants need a public company lookup. Those rows can stay amber, and are checked again when the lookup arrives.
 • The euro amount the extension shows is an estimate with the 2025 rules. It is not a refund guarantee. Check it in the Portal das Finanças IRS simulator.
 
 Privacy
-Your invoices stay in your browser. For each invoice, the extension sends our server only the merchant's tax number, the share of each VAT rate, an exempt flag and how many invoices from the same merchant are already in each category. It does not send amounts, dates, invoice numbers, your name or your NIF. There are no accounts. Full privacy policy: {{PRIVACY_URL}}
+Your invoices stay in your browser. For each invoice, the extension sends our server only the merchant's tax number, the share of each VAT rate, an exempt flag and how many invoices from the same merchant are already in each category. It does not send amounts, dates, invoice numbers, your name or your NIF. There are no accounts. If you buy the pass, a payment provider processes the payment and an email provider sends the code-recovery email. We do not keep your email. Full privacy policy: https://efatura-rescue.fly.dev/en/privacy.html
 
-Free this season. No keys or account needed.
+Price
+• The first 25 auto-fills of each season are free.
+• After that, each row shows the best guess and a "Use" button.
+• To let the extension keep filling in by itself, unlock the IRS 2027 season (2026 invoices) for €3.99, in one payment, with MB WAY or card. No subscription.
+• If it does not work, we refund you if you ask. Terms: https://efatura-rescue.fly.dev/en/terms.html
+
+No keys or account needed.
 
 Interface in Portuguese, with English as a second language.
 
 e-Fatura Rescue is an independent project. Not affiliated with the Autoridade Tributária e Aduaneira or the Portal das Finanças.
 
-Decisions by Jev (TypeSafe AI).
+Decisions by Jev.
 
-Support: {{SUPPORT_EMAIL}}
+Open source: https://github.com/clementiano9/efatura-rescue
+
+Support: info@cre8ivepixellabs.com
 ```
-
-> TODO-VERIFY: the "Só esta" behaviour and the page check depend on the final extension. If the page check ships, add under "What the extension never does": "If the portal changes, it stops filling in and tells you."
-> TODO-VERIFY: if the GitHub repo is public, add "Open source: https://github.com/clementiano9/efatura-rescue".
 
 ## Screenshot captions (5, 1280x800)
 
@@ -72,7 +78,6 @@ Use the test page with the sample invoices. Do not show a real taxpayer's NIF, n
 5. **Extension settings.** The daily-totals switch and the line "Not affiliated with the Autoridade Tributária".
    Caption: `No accounts, no keys. Only the merchant's NIF and the VAT shares leave your browser.`
 
-> TODO-VERIFY: screenshots 4 and 5 depend on the final panel and settings page.
 
 ## Test instructions for the reviewer
 
@@ -90,15 +95,12 @@ The extension works only on one page of the Portuguese tax portal (faturas.porta
    d. The extension never presses "Submeter". Pressing it on the test page does nothing.
    e. The panel and the settings page show "Not affiliated with the Autoridade Tributária".
 
-No account, API key or payment is needed. The extension calls only our server ({{PROXY_HOST}}), which accepts requests from the published extension ID.
+No account, API key or payment is needed: the first 25 auto-fills per season are free, which covers the 11 sample invoices, and the paid unlock is not needed to review. The extension calls only our server (efatura-rescue-proxy.fly.dev), which accepts requests from the published extension ID.
 
-Contact: {{SUPPORT_EMAIL}}
+Contact: info@cre8ivepixellabs.com
 ```
 
-> TODO-VERIFY (blocking): how the reviewer reaches the test page. The fixture today is `demo/fixture.ts` served on `http://localhost:3210`, which a reviewer cannot run. Options: (a) host the fixture at a public URL and add that one match to the store build's content scripts, which the reviewer will see as an extra site; (b) give only the video. Decide with the extension owner; the text above assumes (a).
-> TODO-VERIFY: the panel button label ("Classificar faturas pendentes") and the English settings text depend on the final extension.
-> TODO-VERIFY: the proxy must allow the published extension ID's origin, or the reviewer's test fails with amber rows only.
 
 ## Support contact
 
-`{{SUPPORT_EMAIL}}`
+`info@cre8ivepixellabs.com`

@@ -49,7 +49,7 @@ describe("proxy answers", () => {
 describe("flags", () => {
   test("only booleans and a short text per language are kept", () => {
     const f = normalizeFlags({ decide: true, autofill: false, message: { pt: " Olá ", en: "x".repeat(900), fr: "non" }, selector: "#a", js: "alert(1)" });
-    expect(Object.keys(f).sort()).toEqual(["autofill", "decide", "message"]);
+    expect(Object.keys(f).sort()).toEqual(["autofill", "decide", "freeAuto", "message", "pay", "price", "season"]);
     expect(f.autofill).toBe(false);
     expect(f.message?.pt).toBe("Olá");
     expect(f.message?.en.length).toBe(300);
@@ -57,14 +57,14 @@ describe("flags", () => {
   });
 
   test("bad values fall back to the last known flags", () => {
-    const prev = { decide: true, autofill: false, message: null };
-    expect(normalizeFlags({ decide: "yes", autofill: 1, message: 5 }, prev)).toEqual(prev);
+    const prev = { ...DEFAULT_FLAGS, autofill: false };
+    expect(normalizeFlags({ decide: "yes", autofill: 1, message: 5, pay: "yes", price: "3", freeAuto: 2.5, season: 2027 }, prev)).toEqual(prev);
     expect(normalizeFlags(undefined, prev)).toBe(prev);
   });
 
   test("error bodies carry flags that are applied", () => {
     const res: any = interpretDecision(503, { error: "disabled", flags: { decide: false, autofill: false, message: { pt: "pausa", en: "pause" } } }, payload);
-    expect(res.flags).toEqual({ decide: false, autofill: false, message: { pt: "pausa", en: "pause" } });
+    expect(res.flags).toEqual({ ...DEFAULT_FLAGS, decide: false, autofill: false, message: { pt: "pausa", en: "pause" } });
     expect(flagMessage(res.flags, "pt")).toBe("pausa");
     expect(flagMessage({ message: { en: "only en" } }, "pt")).toBe("only en");
     expect(flagMessage(DEFAULT_FLAGS, "pt")).toBeNull();
@@ -74,6 +74,43 @@ describe("flags", () => {
     const prev = { decide: true, autofill: false, message: null };
     const boom = async () => { throw new Error("offline"); };
     expect(await getFlags({ baseUrl: "https://x", prevFlags: prev, fetchFn: boom as any })).toEqual({ flags: prev, fetched: false });
+  });
+});
+
+describe("payment flags and the paid token", () => {
+  test("pay is off by default and the price, free limit and season have the contract's defaults", () => {
+    expect(DEFAULT_FLAGS).toMatchObject({ pay: false, price: 3.99, freeAuto: 25, season: "2027" });
+    expect(normalizeFlags({ decide: true })).toMatchObject({ pay: false, price: 3.99, freeAuto: 25, season: "2027" });
+  });
+
+  test("payment flags are read and kept within sane bounds", () => {
+    expect(normalizeFlags({ pay: true, price: 4.5, freeAuto: 10, season: "2028" })).toMatchObject({ pay: true, price: 4.5, freeAuto: 10, season: "2028" });
+    expect(normalizeFlags({ price: 3.999 }).price).toBe(4);
+    for (const price of [0, -1, 1e9, NaN, "3.99"]) expect(normalizeFlags({ price }).price).toBe(3.99);
+    for (const freeAuto of [-1, 1e9, 1.5, "25"]) expect(normalizeFlags({ freeAuto }).freeAuto).toBe(25);
+    for (const season of ["27", "20270", "x", 2027, null]) expect(normalizeFlags({ season }).season).toBe("2027");
+  });
+
+  test("old stored flags without payment fields pick up the defaults", () => {
+    const old = { decide: true, autofill: true, message: null };
+    expect(normalizeFlags({ pay: true }, old as any)).toMatchObject({ pay: true, price: 3.99, freeAuto: 25, season: "2027" });
+  });
+
+  test("the daily backstop and the token verdict are read from the answer", () => {
+    expect(interpretDecision(200, okBody(), payload)).toMatchObject({ autoAllowed: true, paid: null });
+    expect(interpretDecision(200, okBody({ autoAllowed: false, paid: false }), payload)).toMatchObject({ ok: true, action: "auto", autoAllowed: false, paid: false });
+    expect(interpretDecision(200, okBody({ autoAllowed: true, paid: true }), payload)).toMatchObject({ autoAllowed: true, paid: true });
+    expect(interpretDecision(200, okBody({ autoAllowed: "no", paid: "yes" }), payload)).toMatchObject({ autoAllowed: true, paid: null });
+  });
+
+  test("the token goes in the body next to the payload, and only when there is one", async () => {
+    let seen: any;
+    const fetchFn = async (url: string, init: any) => { seen = init; return new Response(JSON.stringify(okBody()), { status: 200 }); };
+    await postDecide({ baseUrl: "https://p.test", installId: "x", paid: "p1.a.b", payload, fetchFn: fetchFn as any });
+    expect(JSON.parse(seen.body)).toEqual({ ...payload, paid: "p1.a.b" });
+    expect(Object.keys(seen.headers).sort()).toEqual(["Content-Type", "X-Install-Id"]);
+    await postDecide({ baseUrl: "https://p.test", installId: "x", paid: null, payload, fetchFn: fetchFn as any });
+    expect(JSON.parse(seen.body)).toEqual(payload);
   });
 });
 

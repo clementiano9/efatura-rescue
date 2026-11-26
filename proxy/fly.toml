@@ -37,7 +37,25 @@ primary_region = "cdg"
   NIF_ENQ_NEW_INSTALL = "10"
   NIF_ENQ_KNOWN_INSTALL = "30"
   NIF_ENQ_PER_BUCKET = "30"
+  # Paid nif.pt plan: set NIFPT_PAID = "true" together with NIFPT_KEY for a paid key. Suggested for launch:
+  # NIF_ENQ_NEW_INSTALL 30, NIF_ENQ_KNOWN_INSTALL 60, NIF_ENQ_PER_BUCKET 60, and consider NIF_KNOWN_SHARE 0.3 while most installs are new.
+  NIFPT_PAID = "false"
+  NIFPT_INLINE_MS = "2500"
+  NIFPT_PAID_PER_HOUR = "300"
+  NIFPT_PAID_PER_DAY = "1000"
+  NIFPT_CONCURRENCY = "4"
+  NIFPT_BREAKER_FAILURES = "5"
+  NIFPT_BREAKER_MINUTES = "15"
   EVENTS_PER_BUCKET = "20"
+  FLAG_PAY = "false"
+  PASS_PRICE_EUR = "3.99"
+  FREE_AUTO_PER_SEASON = "25"
+  FREE_AUTO_DAILY_BACKSTOP = "40"
+  PAID_POOL_EUR = "2"
+  SITE_URL = "https://efatura-rescue.fly.dev"
+  CHECKOUT_PER_BUCKET = "10"
+  RECOVER_PER_BUCKET = "5"
+  UNLOCK_MISSES_PER_BUCKET = "20"
 
 [http_service]
   internal_port = 8080
